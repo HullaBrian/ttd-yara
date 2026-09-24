@@ -1,0 +1,175 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="..\packages\Microsoft.TimeTravelDebugging.Apis.0.9.5\build\native\Microsoft.TimeTravelDebugging.Apis.props" Condition="Exists('..\packages\Microsoft.TimeTravelDebugging.Apis.0.9.5\build\native\Microsoft.TimeTravelDebugging.Apis.props')" />
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{0fb3d98b-0310-4b16-aca7-e08fa67bb55e}</ProjectGuid>
+    <RootNamespace>ttdyara</RootNamespace>
+    <!-- The project is named for its role so that Solution Explorer says which half is which.
+         TargetName is pinned because it would otherwise follow ProjectName, and the DLL's file
+         name is public: hosts link ttdyara.lib and load ttdyara.dll by name. -->
+    <ProjectName>ttdyara-lib</ProjectName>
+    <TargetName>ttdyara</TargetName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <!-- The DLL and the CLI land in the same directory, so the exe finds ttdyara.dll without a copy step -->
+    <OutDir>$(SolutionDir)build\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\obj\$(ProjectName)\$(Platform)\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <!-- _AMD64_ keeps the SDK headers on the x64 definitions without pulling in all of windows.h -->
+      <PreprocessorDefinitions>_AMD64_;TTDYARA_EXPORTS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SolutionDir)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <!-- The static CRT, because that is what libyara.lib in the NuGet package was built
+           against (its objects ask for LIBCMT). Left at the /MD default, this DLL linked two C
+           runtimes at once (LNK4098), with libyara's heap and errno separate from ours. Release
+           only: Debug defines _DEBUG, whose STL checks need the debug CRT, and the package ships
+           no /MTd libyara to pair it with, so Debug still mixes the two. Safe across the API
+           because every allocation handed out comes back through TtdYaraReportFree, never a
+           host's free(). -->
+      <RuntimeLibrary Condition="'$(Configuration)'=='Release'">MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>TTDReplay.lib;Ws2_32.lib;Crypt32.lib;delayimp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <!-- Delay loaded so that a host can place the TTD replay runtime beside this DLL, or point at
+           it with TtdYaraSetReplayEngineDirectory(), instead of having to satisfy the import at
+           process start -->
+      <DelayLoadDLLs>TTDReplay.dll;%(DelayLoadDLLs)</DelayLoadDLLs>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <PreprocessorDefinitions>_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+    </ClCompile>
+    <Link>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="analysis\ScanScheduler.cpp" />
+    <ClCompile Include="analysis\ShadowReconstructor.cpp" />
+    <ClCompile Include="analysis\WriteLog.cpp" />
+    <ClCompile Include="api\Api.cpp" />
+    <ClCompile Include="api\ApiReport.cpp" />
+    <ClCompile Include="core\Pipeline.cpp" />
+    <ClCompile Include="core\ScanRunner.cpp" />
+    <ClCompile Include="core\Text.cpp" />
+    <ClCompile Include="discovery\DiscoveryPass.cpp" />
+    <ClCompile Include="discovery\Region.cpp" />
+    <ClCompile Include="discovery\RegionProviders.cpp" />
+    <ClCompile Include="report\JsonWriter.cpp" />
+    <ClCompile Include="report\MatchAggregator.cpp" />
+    <ClCompile Include="report\SnapshotDumper.cpp" />
+    <ClCompile Include="scan\YaraEngine.cpp" />
+    <ClCompile Include="ttd\CallCapturer.cpp" />
+    <ClCompile Include="ttd\CallSweeper.cpp" />
+    <ClCompile Include="ttd\GuestAbi.cpp" />
+    <ClCompile Include="ttd\Memory.cpp" />
+    <ClCompile Include="ttd\OutParamResolver.cpp" />
+    <ClCompile Include="ttd\OutParamRetry.cpp" />
+    <ClCompile Include="ttd\SymbolResolver.cpp" />
+    <ClCompile Include="ttd\TraceSession.cpp" />
+    <ClCompile Include="ttd\WriteCollector.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\include\ttdyara\ttdyara.h" />
+    <ClInclude Include="..\include\ttdyara\ttdyara.hpp" />
+    <ClInclude Include="analysis\ScanScheduler.hpp" />
+    <ClInclude Include="analysis\ShadowReconstructor.hpp" />
+    <ClInclude Include="analysis\WriteLog.hpp" />
+    <ClInclude Include="api\ApiReport.hpp" />
+    <ClInclude Include="core\Cancel.hpp" />
+    <ClInclude Include="core\Errors.hpp" />
+    <ClInclude Include="core\Log.hpp" />
+    <ClInclude Include="core\Pipeline.hpp" />
+    <ClInclude Include="core\ScanOptions.hpp" />
+    <ClInclude Include="core\ScanRunner.hpp" />
+    <ClInclude Include="core\Stopwatch.hpp" />
+    <ClInclude Include="core\Text.hpp" />
+    <ClInclude Include="discovery\DiscoveryPass.hpp" />
+    <ClInclude Include="discovery\DiscoveryStrategy.hpp" />
+    <ClInclude Include="discovery\Region.hpp" />
+    <ClInclude Include="discovery\RegionProviders.hpp" />
+    <ClInclude Include="report\AnalysisReport.hpp" />
+    <ClInclude Include="report\JsonWriter.hpp" />
+    <ClInclude Include="report\MatchAggregator.hpp" />
+    <ClInclude Include="report\Reporter.hpp" />
+    <ClInclude Include="report\SnapshotDumper.hpp" />
+    <ClInclude Include="scan\Scanner.hpp" />
+    <ClInclude Include="scan\YaraEngine.hpp" />
+    <ClInclude Include="ttd\CallCapturer.hpp" />
+    <ClInclude Include="ttd\CallSweeper.hpp" />
+    <ClInclude Include="ttd\CallWatcher.hpp" />
+    <ClInclude Include="ttd\GuestAbi.hpp" />
+    <ClInclude Include="ttd\Memory.hpp" />
+    <ClInclude Include="ttd\OutParamResolver.hpp" />
+    <ClInclude Include="ttd\OutParamRetry.hpp" />
+    <ClInclude Include="ttd\SymbolResolver.hpp" />
+    <ClInclude Include="ttd\TraceSession.hpp" />
+    <ClInclude Include="ttd\WriteCollector.hpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="..\packages\Microsoft.O365.Security.Native.Libyara.4.5.5\build\native\Microsoft.O365.Security.Native.Libyara.targets" Condition="Exists('..\packages\Microsoft.O365.Security.Native.Libyara.4.5.5\build\native\Microsoft.O365.Security.Native.Libyara.targets')" />
+  </ImportGroup>
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>
+    </PropertyGroup>
+    <Error Condition="!Exists('..\packages\Microsoft.O365.Security.Native.Libyara.4.5.5\build\native\Microsoft.O365.Security.Native.Libyara.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.O365.Security.Native.Libyara.4.5.5\build\native\Microsoft.O365.Security.Native.Libyara.targets'))" />
+    <Error Condition="!Exists('..\packages\Microsoft.TimeTravelDebugging.Apis.0.9.5\build\native\Microsoft.TimeTravelDebugging.Apis.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.TimeTravelDebugging.Apis.0.9.5\build\native\Microsoft.TimeTravelDebugging.Apis.props'))" />
+  </Target>
+</Project>

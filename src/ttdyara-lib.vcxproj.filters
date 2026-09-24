@@ -1,0 +1,177 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="analysis">
+      <UniqueIdentifier>{7b729792-72a1-4809-8308-6e2707dab72c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="api">
+      <UniqueIdentifier>{0dea7089-142d-4a3e-90b3-16addc7f8ccf}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="core">
+      <UniqueIdentifier>{b41fb75b-7e64-48d8-91f4-94bd89062d14}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="discovery">
+      <UniqueIdentifier>{732d3469-88da-4de7-8181-257862714034}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="report">
+      <UniqueIdentifier>{52a6e112-dc21-4646-a129-7953514091da}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="scan">
+      <UniqueIdentifier>{d4813331-8940-4a92-83fb-ff1f54c5d75c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ttd">
+      <UniqueIdentifier>{00012bcc-31c0-4603-9676-235206c7a344}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="public">
+      <UniqueIdentifier>{28ca5152-dc73-479e-a023-ac7d18a7900b}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="analysis\ScanScheduler.cpp">
+      <Filter>analysis</Filter>
+    </ClCompile>
+    <ClCompile Include="analysis\ShadowReconstructor.cpp">
+      <Filter>analysis</Filter>
+    </ClCompile>
+    <ClCompile Include="api\Api.cpp">
+      <Filter>api</Filter>
+    </ClCompile>
+    <ClCompile Include="api\ApiReport.cpp">
+      <Filter>api</Filter>
+    </ClCompile>
+    <ClCompile Include="core\Pipeline.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="core\ScanRunner.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="core\Text.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
+    <ClCompile Include="discovery\DiscoveryPass.cpp">
+      <Filter>discovery</Filter>
+    </ClCompile>
+    <ClCompile Include="discovery\Region.cpp">
+      <Filter>discovery</Filter>
+    </ClCompile>
+    <ClCompile Include="discovery\RegionProviders.cpp">
+      <Filter>discovery</Filter>
+    </ClCompile>
+    <ClCompile Include="report\JsonWriter.cpp">
+      <Filter>report</Filter>
+    </ClCompile>
+    <ClCompile Include="report\MatchAggregator.cpp">
+      <Filter>report</Filter>
+    </ClCompile>
+    <ClCompile Include="report\SnapshotDumper.cpp">
+      <Filter>report</Filter>
+    </ClCompile>
+    <ClCompile Include="scan\YaraEngine.cpp">
+      <Filter>scan</Filter>
+    </ClCompile>
+    <ClCompile Include="ttd\CallCapturer.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+    <ClCompile Include="ttd\Memory.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+    <ClCompile Include="ttd\SymbolResolver.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+    <ClCompile Include="ttd\TraceSession.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+    <ClCompile Include="ttd\WriteCollector.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="..\include\ttdyara\ttdyara.h">
+      <Filter>public</Filter>
+    </ClInclude>
+    <ClInclude Include="..\include\ttdyara\ttdyara.hpp">
+      <Filter>public</Filter>
+    </ClInclude>
+    <ClInclude Include="analysis\ScanScheduler.hpp">
+      <Filter>analysis</Filter>
+    </ClInclude>
+    <ClInclude Include="analysis\ShadowReconstructor.hpp">
+      <Filter>analysis</Filter>
+    </ClInclude>
+    <ClInclude Include="analysis\WriteLog.hpp">
+      <Filter>analysis</Filter>
+    </ClInclude>
+    <ClInclude Include="api\ApiReport.hpp">
+      <Filter>api</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Cancel.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Errors.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Log.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Pipeline.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\ScanOptions.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\ScanRunner.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="core\Text.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
+    <ClInclude Include="discovery\DiscoveryPass.hpp">
+      <Filter>discovery</Filter>
+    </ClInclude>
+    <ClInclude Include="discovery\Region.hpp">
+      <Filter>discovery</Filter>
+    </ClInclude>
+    <ClInclude Include="discovery\RegionProviders.hpp">
+      <Filter>discovery</Filter>
+    </ClInclude>
+    <ClInclude Include="report\AnalysisReport.hpp">
+      <Filter>report</Filter>
+    </ClInclude>
+    <ClInclude Include="report\JsonWriter.hpp">
+      <Filter>report</Filter>
+    </ClInclude>
+    <ClInclude Include="report\MatchAggregator.hpp">
+      <Filter>report</Filter>
+    </ClInclude>
+    <ClInclude Include="report\Reporter.hpp">
+      <Filter>report</Filter>
+    </ClInclude>
+    <ClInclude Include="report\SnapshotDumper.hpp">
+      <Filter>report</Filter>
+    </ClInclude>
+    <ClInclude Include="scan\Scanner.hpp">
+      <Filter>scan</Filter>
+    </ClInclude>
+    <ClInclude Include="scan\YaraEngine.hpp">
+      <Filter>scan</Filter>
+    </ClInclude>
+    <ClInclude Include="ttd\CallCapturer.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+    <ClInclude Include="ttd\Memory.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+    <ClInclude Include="ttd\SymbolResolver.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+    <ClInclude Include="ttd\TraceSession.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+    <ClInclude Include="ttd\WriteCollector.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>

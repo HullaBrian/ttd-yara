@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="src/ttdyara-lib.vcxproj" Id="0fb3d98b-0310-4b16-aca7-e08fa67bb55e" />
+  <Project Path="cli/ttd-yara-cli.vcxproj" Id="20e01737-4fe3-44a4-b883-6e4ab5985657" />
+</Solution>
