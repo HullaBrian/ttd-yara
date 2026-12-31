@@ -57,9 +57,6 @@
     <ClCompile Include="discovery\Region.cpp">
       <Filter>discovery</Filter>
     </ClCompile>
-    <ClCompile Include="discovery\RegionProviders.cpp">
-      <Filter>discovery</Filter>
-    </ClCompile>
     <ClCompile Include="report\JsonWriter.cpp">
       <Filter>report</Filter>
     </ClCompile>
@@ -77,9 +74,6 @@
     </ClCompile>
     <ClCompile Include="scan\YaraEngine.cpp">
       <Filter>scan</Filter>
-    </ClCompile>
-    <ClCompile Include="ttd\CallCapturer.cpp">
-      <Filter>ttd</Filter>
     </ClCompile>
     <ClCompile Include="ttd\Memory.cpp">
       <Filter>ttd</Filter>
@@ -140,9 +134,6 @@
     <ClInclude Include="discovery\Region.hpp">
       <Filter>discovery</Filter>
     </ClInclude>
-    <ClInclude Include="discovery\RegionProviders.hpp">
-      <Filter>discovery</Filter>
-    </ClInclude>
     <ClInclude Include="report\AnalysisReport.hpp">
       <Filter>report</Filter>
     </ClInclude>
@@ -169,9 +160,6 @@
     </ClInclude>
     <ClInclude Include="scan\YaraEngine.hpp">
       <Filter>scan</Filter>
-    </ClInclude>
-    <ClInclude Include="ttd\CallCapturer.hpp">
-      <Filter>ttd</Filter>
     </ClInclude>
     <ClInclude Include="ttd\Memory.hpp">
       <Filter>ttd</Filter>

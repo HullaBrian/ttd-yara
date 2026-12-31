@@ -2,7 +2,7 @@
 > This project was entirely generated using Claude. I performed testing for my own use cases, but
 > you may run into issues. If you do, feel free to open an issue on this repository!
 
-![](assets/ttd-yara-demo.mp4)
+![](assets/ttd-yara-demo.gif)
 
 # Overview
 
