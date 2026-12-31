@@ -20,15 +20,16 @@ The same code ships as two binaries:
 1. **Find the regions.** A first replay consumes TTD `KernelCall` gap events and reads syscall
    arguments at the transition, so ordinary `ntdll` calls and direct syscalls are seen alike and no
    wrapper is hooked. `ntdll` is only read for the syscall numbers in its stubs. The tracked calls are
-   `NtAllocateVirtualMemory(Ex)`, `NtMapViewOfSection(Ex)`, and `NtProtectVirtualMemory`; operations
-   against another process are excluded.
-2. **Resolve kernel results.** A second replay watches the out-parameter slots. TTD
+   `NtAllocateVirtualMemory(Ex)`, `NtMapViewOfSection(Ex)`, `NtProtectVirtualMemory`,
+   `NtFreeVirtualMemory` and `NtUnmapViewOfSection(Ex)`. The same operations on another process, and
+   `NtWriteVirtualMemory`, are counted and reported, but what they wrote is not in the trace.
+2. **Resolve kernel results.** A call that names its base address needs no resolving, because the kernel
+   only rounds what was asked for. For the others, a second replay watches the out-parameter slots. TTD
    `DataMismatch`/`NewData` events identify kernel-written values, while the caller's first readback
-   recovers recorded values that produce no mismatch event. The same pass captures `NTSTATUS`, so
-   failed calls are discarded. Only page-granular values are accepted as the kernel's. Values determined
-   by the request are recovered with the kernel's documented page/allocation-granularity rounding, and
-   whatever is still missing is searched for from the call's return, on the calling thread.
-3. **Collect the writes.** The trace is replayed with a write watchpoint on every region, recording the position, offset and bytes of each write. All regions share this one replay.
+   recovers recorded values that produce no mismatch event. Only page-granular values are accepted as the
+   kernel's, and whatever is still missing is searched for from the call's return, on the calling thread.
+   The same pass captures `NTSTATUS`, so failed calls are discarded.
+3. **Collect the writes.** The trace is replayed with a write watchpoint on every region, recording the position, offset and bytes of each write. All regions share this one replay. Memory that was freed and allocated again is a separate region each time, so the contents of unrelated buffers are never mixed.
 4. **Rebuild and scan.** Each region's writes are applied in order to a zeroed buffer. A scan runs whenever a write is about to overwrite bytes that no scan has seen yet, and once more on the final state. An in-place decryption loop therefore produces two scans: the encrypted state and the decrypted one.
 5. **Throttle.** A stride sets the minimum number of writes between scans: 1 for executable regions and 50 for data regions by default. The stride widens further so that no region is scanned more than 256 times by default.
 6. **Report.** Each matching rule is reported once per region, with the trace position where it first matched. A snapshot is written only when `--dump` is explicitly requested.
@@ -63,6 +64,16 @@ The build produces `ttdyara.dll`, `ttdyara.lib` and `ttd-yara.exe` in `build\x64
 
 The linker warning `LNK4098: defaultlib 'LIBCMT' conflicts` is expected. The YARA package ships a static-CRT `libyara.lib`, and YARA allocates and frees only within its own code.
 
+### Tests
+
+`ttdyara-tests.exe`, built alongside the tool, covers the parts that need neither a trace nor the replay runtime. It runs every test, or only those whose name contains its first argument.
+
+For the rest, `tests/regression.py` compares two builds on your own traces. Its baseline holds region shapes and hashes of the rule results, never what matched:
+
+```powershell
+python tests\regression.py record C:\traces C:\rules\malware.yar baseline.json
+python tests\regression.py compare C:\traces C:\rules\malware.yar baseline.json
+```
 
 ## Usage
 
@@ -141,10 +152,11 @@ Only regions with a match are printed, one line per rule, followed by a summary:
 
 - **Region line:** base address and size. `exec` means the region was executable at some point; `data` means it never was.
 - **Rule line:** the rule, prefixed with its namespace unless that is `default`, then the trace position of the first match as `sequence:steps` in hex. Open the trace in WinDbg and run `!tt 105a:4d3` to go to that moment.
-- **With `-v`:** regions without a match, each region's recorded writes, YARA scans and stride, how many scans each rule matched, and every matched string with its offset from the region base.
+- **Other processes:** when the program worked on another process's memory, one line before the summary counts the successful allocations, mappings, protection changes, writes and releases, as in `[!] Touched other processes' memory through 1 handle(s) from c2a:62d: 1 allocation(s), 2 write(s) of 0x11c8 bytes`. This is common in process injection, but starting a child process does it too. A handle the program opened to itself is counted as well.
+- **With `-v`:** regions without a match, each region's recorded writes, YARA scans, stride and when it was allocated and freed, a line per handle to another process, how many scans each rule matched, and every matched string with its offset from the region base.
 - **Dump:** the snapshot that first matched, saved as `dump_<sequence>_<steps>_<base>.bin`.
 
-The JSON report holds the same data for every region, matched or not. Addresses, offsets and sizes are hex strings so that 64-bit values survive any JSON parser. Each string match carries its region offset and absolute address. Each rule carries its first position both as the `!tt` string and as separate `sequence` and `steps` fields.
+The JSON report holds the same data for every region, matched or not. Addresses, offsets and sizes are hex strings so that 64-bit values survive any JSON parser. A base address appears once per allocation made there, told apart by `allocatedAt` and `freedAt`, which is `null` for a region that was never freed. `otherProcesses` lists the operations on other processes by handle. Each string match carries its region offset and absolute address. Each rule carries its first position both as the `!tt` string and as separate `sequence` and `steps` fields.
 
 ## Library
 
@@ -208,8 +220,9 @@ Key rules of the API:
 - Only memory allocated during the recording is scanned. The main image and normally loaded DLLs are out of scope.
 - Executable or data classification comes from memory protection. It affects how often a region is scanned, never whether it is scanned.
 - The rebuilt buffer starts zeroed, so a byte written as `0x00` cannot be told from an untouched one, and all-zero states are not scanned.
-- Frees are not modelled. Overlapping allocations at the same address are merged into a high-water
-  range so content from an earlier, freed lifetime remains scannable.
+- Freeing part of an allocation, or decommitting it, does not split or clear its region.
+- Some memory comes from calls the program never makes, such as thread stacks. When it reuses the
+  address of a freed region, its writes are attributed to that region, so that none are lost.
 - Regions larger than 1 GiB are skipped with a warning.
 - Only the first matching snapshot of each region is dumped.
 

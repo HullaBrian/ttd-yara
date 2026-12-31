@@ -2,7 +2,7 @@
 #define TTDYARA_TTD_SYMBOLRESOLVER_HPP
 
 #include "../core/Log.hpp"
-#include "GuestAbi.hpp"
+#include "GuestArch.hpp"
 
 #include <span>
 #include <vector>

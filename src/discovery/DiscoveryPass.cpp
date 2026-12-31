@@ -5,6 +5,7 @@
 #include "../ttd/Memory.hpp"
 #include "../ttd/ParallelReplay.hpp"
 #include "../ttd/SymbolResolver.hpp"
+#include "RegionLifetimes.hpp"
 
 #include <algorithm>
 #include <array>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -37,15 +39,22 @@ namespace ttdyara::discovery {
         constexpr uint64_t ReadbackSteps = 0x2000;
         constexpr uint32_t MemCommit = 0x1000;
         constexpr uint32_t MemReserve = 0x2000;
+        constexpr uint32_t MemRelease = 0x8000;
+        constexpr uint32_t MemLargePages = 0x20000000;
 
-        enum class Operation { Allocate, Map, Protect };
+        enum class Operation { Allocate, Map, Protect, Free, Unmap, Write };
+
+        // Those whose base and size arguments point at values the kernel rewrites
+        bool hasOutParameters(Operation operation) {
+            return operation == Operation::Allocate || operation == Operation::Map || operation == Operation::Protect;
+        }
 
         struct SyscallSpec {
             char const* name;
             Operation operation;
             int baseSlot;       // 1-based syscall argument index
             int sizeSlot;
-            int protect;
+            int protect;        // the free type of a free
             int allocationType;
             int process;
         };
@@ -56,6 +65,10 @@ namespace ttdyara::discovery {
             { "NtMapViewOfSection",        Operation::Map,      3, 7, 10, 9, 2 },
             { "NtMapViewOfSectionEx",      Operation::Map,      3, 5, 7, 6, 2 },
             { "NtProtectVirtualMemory",    Operation::Protect,  2, 3, 4, 0, 1 },
+            { "NtFreeVirtualMemory",       Operation::Free,     2, 3, 4, 0, 1 },
+            { "NtUnmapViewOfSection",      Operation::Unmap,    2, 0, 0, 0, 1 },
+            { "NtUnmapViewOfSectionEx",    Operation::Unmap,    2, 0, 0, 0, 1 },
+            { "NtWriteVirtualMemory",      Operation::Write,    2, 4, 0, 0, 1 },
         };
 
         enum class ValueSource : uint8_t { None, PreCall, Derived, Searched, Recorded, Kernel };
@@ -87,6 +100,8 @@ namespace ttdyara::discovery {
             Position returnedAt = Position::Invalid;
             int32_t status = 0;
             bool statusKnown = false;
+            // The request alone says what the kernel answered, so base and size are already final
+            bool settled = false;
 
             bool succeeded() const { return !this->statusKnown || this->status >= 0; }
             bool targetsSelf() const { return this->processHandleKnown && this->processHandle == CurrentProcess; }
@@ -366,37 +381,55 @@ namespace ttdyara::discovery {
             return false;
         }
 
-        std::vector<Region> mergeCandidates(std::vector<Region> candidates) {
-            std::sort(candidates.begin(), candidates.end(), [](Region const& left, Region const& right) {
-                if (left.base != right.base) return left.base < right.base;
-                return left.size < right.size;
+        // The pages [base, base + size) touches. False when that is not a range at all.
+        bool wholePages(uint64_t& base, uint64_t& size) {
+            if (base == 0 || size == 0 || base + size < base || base + size > UINT64_MAX - (PageSize - 1)) return false;
+
+            uint64_t const end = (base + size + PageSize - 1) & ~(PageSize - 1);
+            base &= ~(PageSize - 1);
+            size = end - base;
+            return true;
+        }
+
+        // Per handle, in the order they were first used
+        std::vector<ProcessActivity> summarizeOtherProcesses(std::vector<Event> const& events) {
+            std::map<uint64_t, ProcessActivity> byHandle;
+
+            for (Event const& event : events) {
+                if (!event.processHandleKnown || event.targetsSelf() || !event.succeeded()) continue;
+
+                ProcessActivity& activity = byHandle[event.processHandle];
+                activity.handle = event.processHandle;
+                activity.firstAt = (std::min)(activity.firstAt, event.position);
+
+                bool const executable = (event.protection & ExecutableProtectionMask) != 0;
+                switch (event.spec->operation) {
+                    case Operation::Allocate: ++activity.allocations; activity.executable += executable; break;
+                    case Operation::Map:      ++activity.mappings;    activity.executable += executable; break;
+                    case Operation::Protect:  ++activity.protections; activity.executable += executable; break;
+                    case Operation::Write:    ++activity.writes;      activity.bytesWritten += event.size; break;
+                    case Operation::Free:
+                    case Operation::Unmap:    ++activity.releases; break;
+                }
+            }
+
+            std::vector<ProcessActivity> activities;
+            for (auto const& [handle, activity] : byHandle) activities.push_back(activity);
+            std::sort(activities.begin(), activities.end(), [](ProcessActivity const& left, ProcessActivity const& right) {
+                return left.firstAt < right.firstAt;
             });
 
-            std::vector<Region> merged;
-            for (Region const& candidate : candidates) {
-                if (candidate.size == 0 || candidate.end() < candidate.base) continue;
-                if (merged.empty() || merged.back().end() <= candidate.base) {
-                    merged.push_back(candidate);
-                    continue;
-                }
-
-                Region& previous = merged.back();
-                uint64_t const combinedEnd = (std::max)(previous.end(), candidate.end());
-                previous.size = combinedEnd - previous.base;
-                previous.protection |= candidate.protection;
-            }
-            return merged;
+            return activities;
         }
     }
 
-    MemoryRegions DiscoveryPass::run(ttd::TraceSession& session) {
+    Discovery DiscoveryPass::run(ttd::TraceSession& session) {
         this->m_replayPasses = 0;
-        MemoryRegions regions;
 
         std::unordered_map<uint32_t, SyscallSpec const*> const syscallTable = buildSyscallTable(session, this->m_log);
         if (syscallTable.empty()) {
             this->m_log.warn("No supported memory syscall numbers could be recovered from ntdll");
-            return regions;
+            return {};
         }
 
         Stopwatch censusWatch;
@@ -438,11 +471,24 @@ namespace ttdyara::discovery {
                     event.processHandle = normalizeHandle(value, arch);
                     event.processHandleKnown = true;
                 }
-                if (readSyscallArgument(thread, registers, arch, spec->baseSlot, value)) event.baseSlot = value;
-                if (readSyscallArgument(thread, registers, arch, spec->sizeSlot, value)) event.sizeSlot = value;
                 if (readSyscallArgument(thread, registers, arch, spec->protect, value)) {
                     event.protection = static_cast<uint32_t>(value);
                 }
+                if (event.targetsSelf()) {
+                    // The program's own writes are watched where they land, and decommitting
+                    // leaves the allocation in place
+                    if (spec->operation == Operation::Write) return false;
+                    if (spec->operation == Operation::Free && (event.protection & MemRelease) == 0) return false;
+                }
+                if (spec->operation == Operation::Unmap || spec->operation == Operation::Write) {
+                    // Passed by value
+                    if (readSyscallArgument(thread, registers, arch, spec->baseSlot, value)) event.base = value;
+                    if (readSyscallArgument(thread, registers, arch, spec->sizeSlot, value)) event.size = value;
+                    shard.events.push_back(event);
+                    return false;
+                }
+                if (readSyscallArgument(thread, registers, arch, spec->baseSlot, value)) event.baseSlot = value;
+                if (readSyscallArgument(thread, registers, arch, spec->sizeSlot, value)) event.sizeSlot = value;
                 if (spec->allocationType != 0 &&
                     readSyscallArgument(thread, registers, arch, spec->allocationType, value)) {
                     event.allocationType = static_cast<uint32_t>(value);
@@ -475,7 +521,7 @@ namespace ttdyara::discovery {
         bool completed = ttd::replayWholeTrace(census.get(), this->m_cancel, ReplayFlags::ReplayAllSegmentsWithoutFiltering);
 
         if (failed) throw TraceError("Ran out of memory while reading the trace's syscalls");
-        if (!completed) return MemoryRegions{};
+        if (!completed) return {};
 
         std::vector<Event> events;
         std::unordered_map<uint32_t, std::vector<Position>> syscallsByThread;
@@ -497,7 +543,7 @@ namespace ttdyara::discovery {
             "Kernel-call census found {} tracked event(s) among {} gap(s) in {} ms",
             events.size(), kernelCallCount, censusWatch.elapsedMs()
         );
-        if (events.empty()) return regions;
+        if (events.empty()) return {};
 
         for (auto& [threadId, positions] : syscallsByThread) std::sort(positions.begin(), positions.end());
         for (Event& event : events) {
@@ -506,15 +552,37 @@ namespace ttdyara::discovery {
             if (next != positions.end()) event.windowEnd = *next;
         }
 
+        // Given a base, the kernel only rounds: comparing that with the values it returned over whole
+        // traces found no difference. Settling those calls here leaves the replay below a fraction
+        // of the slots to watch, and these are busy stack addresses.
+        size_t settledCalls = 0;
+        for (Event& event : events) {
+            Operation const operation = event.spec->operation;
+            if (operation == Operation::Free) {
+                // With no size it frees the whole allocation, which is all there is to know
+                event.settled = true;
+                event.base = event.preBase;
+                event.size = event.preSize;
+            } else {
+                event.settled = !hasOutParameters(operation) || !event.targetsSelf() ||
+                    ((event.allocationType & MemLargePages) == 0 && deriveRange(event, event.base, event.size));
+            }
+            settledCalls += event.settled;
+        }
+
+        // Every call's slots are listed, so that a slot reused by a later call is seen to change
+        // hands, but only those with something left to learn are watched
         std::vector<SlotRef> slotRefs;
         for (size_t i = 0; i < events.size(); ++i) {
+            if (!hasOutParameters(events[i].spec->operation) || !events[i].targetsSelf()) continue;
             if (events[i].baseSlot != 0) slotRefs.push_back({ i, false, events[i].baseSlot });
             if (events[i].sizeSlot != 0) slotRefs.push_back({ i, true, events[i].sizeSlot });
         }
 
         std::vector<uint64_t> slots;
-        slots.reserve(slotRefs.size());
-        for (SlotRef const& ref : slotRefs) slots.push_back(ref.address);
+        for (SlotRef const& ref : slotRefs) {
+            if (!events[ref.eventIndex].settled) slots.push_back(ref.address);
+        }
         std::sort(slots.begin(), slots.end());
         slots.erase(std::unique(slots.begin(), slots.end()), slots.end());
 
@@ -524,7 +592,7 @@ namespace ttdyara::discovery {
             size_t const slot = static_cast<size_t>(
                 std::lower_bound(slots.begin(), slots.end(), slotRefs[i].address) - slots.begin()
             );
-            refsBySlot[slot].push_back(i);
+            if (slot < slots.size() && slots[slot] == slotRefs[i].address) refsBySlot[slot].push_back(i);
         }
 
         std::vector<uint64_t> returnPcs;
@@ -668,11 +736,11 @@ namespace ttdyara::discovery {
         completed = ttd::replayWholeTrace(resolver.get(), this->m_cancel);
 
         if (failed) throw TraceError("Ran out of memory while resolving the trace's memory syscalls");
-        if (!completed) return MemoryRegions{};
+        if (!completed) return {};
 
         this->m_log.debug(
-            "Result resolution used {} watchpoint(s) in {} ms",
-            watchpointCount, resolutionWatch.elapsedMs()
+            "Result resolution used {} watchpoint(s) in {} ms; {} of {} call(s) were settled by their own request",
+            watchpointCount, resolutionWatch.elapsedMs(), settledCalls, events.size()
         );
 
         std::vector<SlotAnswer> answers(slotRefs.size());
@@ -693,6 +761,7 @@ namespace ttdyara::discovery {
 
         for (size_t i = 0; i < slotRefs.size(); ++i) {
             Event& event = events[slotRefs[i].eventIndex];
+            if (event.settled) continue;
             uint64_t& value = slotRefs[i].isSize ? event.size : event.base;
             ValueSource& source = slotRefs[i].isSize ? event.sizeSource : event.baseSource;
             if (fromTrace(answers[i].source) && pageGranular(answers[i].value)) {
@@ -710,7 +779,7 @@ namespace ttdyara::discovery {
         for (Event& event : events) {
             uint64_t base = 0;
             uint64_t size = 0;
-            if (!event.succeeded() || !deriveRange(event, base, size)) continue;
+            if (event.settled || !event.succeeded() || !deriveRange(event, base, size)) continue;
             if (event.baseSource == ValueSource::PreCall) {
                 event.base = base;
                 event.baseSource = ValueSource::Derived;
@@ -729,7 +798,7 @@ namespace ttdyara::discovery {
         std::vector<size_t> unsettled;
         for (size_t i = 0; i < events.size(); ++i) {
             Event const& event = events[i];
-            if (!event.targetsSelf() || !event.succeeded()) continue;
+            if (event.settled || !event.succeeded()) continue;
             if (event.baseSource == ValueSource::PreCall || event.sizeSource == ValueSource::PreCall) unsettled.push_back(i);
         }
 
@@ -754,7 +823,7 @@ namespace ttdyara::discovery {
                 }
             };
         });
-        if (!completed) return MemoryRegions{};
+        if (!completed) return {};
         if (!unsettled.empty()) {
             this->m_log.debug(
                 "Searched for the results of {} call(s) and found {} missing field(s) in {} ms",
@@ -762,8 +831,7 @@ namespace ttdyara::discovery {
             );
         }
 
-        std::vector<Region> candidates;
-        std::vector<Region> protections;
+        std::vector<AddressEvent> addressEvents;
         size_t failedCalls = 0;
         size_t foreign = 0;
         size_t unresolved = 0;
@@ -772,68 +840,68 @@ namespace ttdyara::discovery {
         for (Event const& event : events) {
             if (!event.targetsSelf()) { ++foreign; continue; }
             if (!event.succeeded()) { ++failedCalls; continue; }
-            if (event.base == 0 || event.size == 0 ||
-                event.base + event.size < event.base ||
-                event.base + event.size > UINT64_MAX - (PageSize - 1)) {
-                ++unresolved;
+
+            Operation const operation = event.spec->operation;
+            if (operation == Operation::Free || operation == Operation::Unmap) {
+                // Ending a region takes proof that the call went through
+                if (!event.statusKnown || event.base == 0) { ++unresolved; continue; }
+
+                uint64_t base = event.base;
+                uint64_t size = event.size;
+                if (size != 0 && !wholePages(base, size)) { ++unresolved; continue; }
+                addressEvents.push_back({ AddressEvent::Kind::Release, event.position, base, size });
                 continue;
             }
 
-            uint64_t const base = event.base & ~(PageSize - 1);
-            uint64_t const end = (event.base + event.size + PageSize - 1) & ~(PageSize - 1);
-            Region region{ base, end - base, event.protection };
-            if (region.size > MaxRegionSize) {
+            uint64_t base = event.base;
+            uint64_t size = event.size;
+            if (!wholePages(base, size)) { ++unresolved; continue; }
+            if (size > MaxRegionSize) {
                 ++oversized;
                 this->m_log.warn(
                     "Skipping region at {:#x}: its size of {:#x} bytes is past the {:#x} byte limit",
-                    region.base, region.size, MaxRegionSize
+                    base, size, MaxRegionSize
                 );
                 continue;
             }
-            if (event.spec->operation == Operation::Protect) {
-                protections.push_back(region);
+            if (operation == Operation::Protect) {
+                addressEvents.push_back({ AddressEvent::Kind::Protect, event.position, base, size, event.protection });
                 continue;
             }
-            if (event.spec->operation == Operation::Map && overlapsModule(session.engine(), region.base, region.size)) {
+            if (operation == Operation::Map && overlapsModule(session.engine(), base, size)) {
                 ++moduleViews;
                 continue;
             }
-            candidates.push_back(region);
+
+            Position const at = event.returnedAt.IsValid() ? event.returnedAt : event.position;
+            addressEvents.push_back({ AddressEvent::Kind::Allocate, at, base, size, event.protection });
         }
 
-        candidates = mergeCandidates(std::move(candidates));
-        size_t reclassified = 0;
-        for (Region const& protection : protections) {
-            if ((protection.protection & ExecutableProtectionMask) == 0) continue;
-            for (Region& candidate : candidates) {
-                if (candidate.base < protection.end() && protection.base < candidate.end() && !candidate.isExecutable()) {
-                    candidate.protection |= ExecuteReadProtection;
-                    ++reclassified;
-                }
-            }
-        }
+        Discovery discovery;
+        discovery.regions = buildRegions(std::move(addressEvents));
+        discovery.otherProcesses = summarizeOtherProcesses(events);
 
-        for (Region const& candidate : candidates) {
-            if (candidate.size > MaxRegionSize) {
-                ++oversized;
-                this->m_log.warn(
-                    "Skipping merged region at {:#x}: its size of {:#x} bytes is past the {:#x} byte limit",
-                    candidate.base, candidate.size, MaxRegionSize
-                );
-                continue;
-            }
-            regions.addRegion(candidate);
-        }
+        std::erase_if(discovery.regions, [&](Region const& region) {
+            if (region.size <= MaxRegionSize) return false;
+
+            ++oversized;
+            this->m_log.warn(
+                "Skipping merged region at {:#x}: its size of {:#x} bytes is past the {:#x} byte limit",
+                region.base, region.size, MaxRegionSize
+            );
+            return true;
+        });
 
         this->m_log.debug(
             "Ignored {} failed call(s), {} non-self call(s), {} unresolved call(s), {} loader view(s), and {} oversized region(s)",
             failedCalls, foreign, unresolved, moduleViews, oversized
         );
         this->m_log.debug(
-            "Tracking {} memory region(s); {} became executable through protection changes",
-            regions.size(), reclassified
+            "Tracking {} memory region(s); {} were freed during the trace",
+            discovery.regions.size(),
+            std::count_if(discovery.regions.begin(), discovery.regions.end(), [](Region const& region) { return region.freed(); })
         );
 
-        return regions;
+        return discovery;
     }
 }

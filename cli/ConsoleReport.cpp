@@ -39,7 +39,8 @@ namespace cli {
             region.executable ? "exec" : "data"
         );
         if (verbose) {
-            console << std::format(" {} write(s), {} scan(s), stride {}", region.writeCount, region.scanCount, region.stride);
+            console << std::format(" {} write(s), {} scan(s), stride {}, allocated {}", region.writeCount, region.scanCount, region.stride, region.allocatedText);
+            if (!region.freedText.empty()) console << std::format(", freed {}", region.freedText);
         }
         console << '\n';
 
@@ -59,6 +60,44 @@ namespace cli {
         }
 
         if (!region.dumpFile.empty()) console << std::format("    dumped to {}\n", region.dumpFile);
+    }
+
+    void printOtherProcesses(std::vector<ttdyara::Process> const& processes, bool verbose) {
+        if (processes.empty()) return;
+
+        auto describe = [](ttdyara::Process const& process) {
+            std::string text;
+            auto add = [&text](uint32_t count, char const* what) {
+                if (count != 0) text += std::format("{}{} {}", text.empty() ? "" : ", ", count, what);
+            };
+            add(process.allocations, "allocation(s)");
+            add(process.mappings, "mapping(s)");
+            add(process.protections, "protection change(s)");
+            add(process.writes, "write(s)");
+            if (process.writes != 0) text += std::format(" of {:#x} bytes", process.bytesWritten);
+            add(process.releases, "release(s)");
+            if (process.executable != 0) text += std::format("; {} asked for executable memory", process.executable);
+            return text;
+        };
+
+        ttdyara::Process total;
+        for (ttdyara::Process const& process : processes) {
+            total.allocations += process.allocations;
+            total.mappings += process.mappings;
+            total.protections += process.protections;
+            total.writes += process.writes;
+            total.releases += process.releases;
+            total.executable += process.executable;
+            total.bytesWritten += process.bytesWritten;
+        }
+
+        std::ostream& console = consoleStream();
+        console << std::format("[!] Touched other processes' memory through {} handle(s) from {}: {}\n", processes.size(), processes.front().firstText, describe(total));
+        if (!verbose) return;
+
+        for (ttdyara::Process const& process : processes) {
+            console << std::format("    handle {:#x} from {}: {}\n", process.handle, process.firstText, describe(process));
+        }
     }
 
     void printSummary(size_t regionCount, size_t matchedRegionCount, uint64_t totalMs) {

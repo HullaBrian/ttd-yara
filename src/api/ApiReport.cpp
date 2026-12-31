@@ -14,7 +14,20 @@ void TtdYaraReport::add(report::RegionReport const& regionReport) {
         region.firstSeenText.push_back(ttd::positionToString(rule.firstSeen));
     }
 
+    region.allocatedText = ttd::positionToString(regionReport.allocatedAt);
+    if (regionReport.freed()) region.freedText = ttd::positionToString(regionReport.freedAt);
+
     this->regions.push_back(std::move(region));
+
+    std::lock_guard<std::mutex> const guard(this->m_jsonMutex);
+    this->m_jsonBuilt = false;
+}
+
+void TtdYaraReport::setOtherProcesses(std::vector<discovery::ProcessActivity> const& activities) {
+    this->otherProcesses.clear();
+    for (discovery::ProcessActivity const& activity : activities) {
+        this->otherProcesses.push_back({ activity, ttd::positionToString(activity.firstAt) });
+    }
 
     std::lock_guard<std::mutex> const guard(this->m_jsonMutex);
     this->m_jsonBuilt = false;
@@ -37,6 +50,10 @@ std::string const& TtdYaraReport::json() const {
     analysisReport.regions.reserve(this->regions.size());
     for (Region const& region : this->regions) {
         analysisReport.regions.push_back(region.report);
+    }
+
+    for (Process const& process : this->otherProcesses) {
+        analysisReport.otherProcesses.push_back(process.activity);
     }
 
     this->m_json = report::toJson(analysisReport);

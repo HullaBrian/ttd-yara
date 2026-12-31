@@ -27,7 +27,7 @@ namespace ttdyara::ttd {
     bool readMemory(TTD::Replay::IThreadView const* thread, TTD::GuestAddress address, uint64_t size, void* destination);
 
     // Reads one guest-width pointer (or SIZE_T, or any other pointer-sized scalar) and zero-extends
-    // it into a uint64_t. pointerSize comes from the GuestAbi of the call being examined: reading a
+    // it into a uint64_t. pointerSize comes from the traced program's architecture: reading a
     // 32-bit guest's out-param eight bytes wide would splice whatever follows it into the value.
     bool readPointer(TTD::Replay::IThreadView const* thread, TTD::GuestAddress address, uint32_t pointerSize, uint64_t& value);
 
@@ -37,22 +37,6 @@ namespace ttdyara::ttd {
         uint32_t pointerSize,
         uint64_t& value,
         TTD::Replay::QueryMemoryPolicy policy = TTD::Replay::QueryMemoryPolicy::Default
-    );
-
-    // Recovers bytes no memory query at 'from' can see, by replaying the given thread forward until
-    // the program reads them back. Queries only reach what the engine attributes to the queried
-    // position's fragment, whereas the read that consumes a value is recorded wherever it happens.
-    // Bounded by a step budget, since a stack slot read far enough ahead belongs to a later variable.
-    // foundAt, when given, receives the position of the read that produced the value
-    bool recoverByReadback(
-        TraceSession& session,
-        TTD::Replay::Position const& from,
-        TTD::Replay::UniqueThreadId threadId,
-        TTD::GuestAddress address,
-        uint64_t size,
-        void* destination,
-        uint64_t stepBudget,
-        TTD::Replay::Position* foundAt = nullptr
     );
 
     // Renders "<sequence>:<steps>" in lowercase hex, matching what WinDbg's !tt takes. The SDK's

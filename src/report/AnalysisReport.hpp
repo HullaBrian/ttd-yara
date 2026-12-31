@@ -1,6 +1,7 @@
 #ifndef TTDYARA_REPORT_ANALYSISREPORT_HPP
 #define TTDYARA_REPORT_ANALYSISREPORT_HPP
 
+#include "../discovery/ProcessActivity.hpp"
 #include "../discovery/Region.hpp"
 
 #include <cstdint>
@@ -28,6 +29,8 @@ namespace ttdyara::report {
     struct RegionReport {
         uint64_t base = 0;
         uint64_t size = 0;
+        TTD::Replay::Position allocatedAt = TTD::Replay::Position::Min;
+        TTD::Replay::Position freedAt = TTD::Replay::Position::Max;  // Max when it never was
         uint64_t writeCount = 0;
         unsigned scanCount = 0;
         unsigned stride = 1;
@@ -36,6 +39,7 @@ namespace ttdyara::report {
         std::string dumpFilePath;  // empty when nothing matched or the dump failed
 
         bool matched() const { return !this->rules.empty(); }
+        bool freed() const { return this->freedAt != TTD::Replay::Position::Max; }
         bool isExecutable() const { return this->classification == discovery::Classification::Executable; }
     };
 
@@ -58,6 +62,7 @@ namespace ttdyara::report {
 
     struct AnalysisReport {
         std::vector<RegionReport> regions;
+        std::vector<discovery::ProcessActivity> otherProcesses;
         PhaseTimings timings;
 
         size_t matchedRegionCount() const {

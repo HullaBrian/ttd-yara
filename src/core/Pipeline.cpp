@@ -1,6 +1,5 @@
 #include "Pipeline.hpp"
 
-#include "../ttd/WriteCollector.hpp"
 #include "Stopwatch.hpp"
 
 #include <algorithm>
@@ -32,24 +31,20 @@ namespace ttdyara {
         this->m_timings = &analysisReport.timings;
 
         Stopwatch discoveryWatch;
-        discovery::MemoryRegions memoryRegions = this->m_discoveryPass.run(this->m_traceSession);
+        discovery::Discovery discovered = this->m_discoveryPass.run(this->m_traceSession);
+        std::vector<discovery::Region> const& regions = discovered.regions;
         analysisReport.timings.discoveryMs = discoveryWatch.elapsedMs();
         analysisReport.timings.replayPasses += this->m_discoveryPass.replayPasses();
 
         if (this->m_cancel.cancelled()) return analysisReport;
 
-        if (memoryRegions.empty()) {
+        analysisReport.otherProcesses = std::move(discovered.otherProcesses);
+        if (regions.empty()) {
             this->m_log.warn("No dynamically-created memory regions were found in this trace");
         }
 
-        this->m_log.debug("Collecting writes and scanning {} region(s)...", memoryRegions.size());
-        this->m_reporter.onAnalysisStart(memoryRegions.size());
-
-        // Flattened so batches are contiguous spans. MemoryRegions iterates in base order, and the
-        // collector's demultiplexing binary-searches on that ordering.
-        std::vector<discovery::Region> regions;
-        regions.reserve(memoryRegions.size());
-        for (auto const& [base, region] : memoryRegions) regions.push_back(region);
+        this->m_log.debug("Collecting writes and scanning {} region(s)...", regions.size());
+        this->m_reporter.onAnalysisStart(regions.size());
 
         unsigned const batchSize = (this->m_options.maxRegionsPerPass != 0)
             ? this->m_options.maxRegionsPerPass
@@ -58,15 +53,15 @@ namespace ttdyara {
             ? this->m_options.writeLogBudgetBytes
             : DefaultWriteLogBudgetBytes;
 
+        discovery::WriteRouter const router(regions);
+        ttd::WriteCollector writeCollector(router, this->m_cancel);
         RegionAnalyzer analyzer(this->m_options, this->m_scanner, this->m_log, this->m_cancel);
 
         for (size_t start = 0; start < regions.size(); start += batchSize) {
             if (this->m_cancel.cancelled()) return analysisReport;
 
             size_t const count = (std::min<size_t>)(batchSize, regions.size() - start);
-            std::span<discovery::Region const> const batch(regions.data() + start, count);
-
-            if (!this->analyzeBatch(analyzer, batch, budget, analysisReport)) return analysisReport;
+            if (!this->analyzeBatch(analyzer, writeCollector, std::span(regions).subspan(start, count), start, budget, analysisReport)) return analysisReport;
         }
 
         analysisReport.timings.yaraUs = analyzer.yaraUs();
@@ -77,16 +72,16 @@ namespace ttdyara {
 
     bool Pipeline::analyzeBatch(
         RegionAnalyzer& analyzer,
+        ttd::WriteCollector& writeCollector,
         std::span<discovery::Region const> batch,
+        size_t first,
         uint64_t budget,
         report::AnalysisReport& analysisReport
     ) {
-        ttd::WriteCollector writeCollector(this->m_cancel);
-
         ttd::BatchWrites collected;
         {
             ScopedTimer const collecting(this->m_timings->collectionUs);
-            collected = writeCollector.collectBatchWrites(this->m_traceSession, batch, budget);
+            collected = writeCollector.collectBatchWrites(this->m_traceSession, first, batch.size(), budget);
         }
         ++this->m_timings->replayPasses;
 
@@ -107,7 +102,7 @@ namespace ttdyara {
                 );
 
                 ScopedTimer const collecting(this->m_timings->collectionUs);
-                std::vector<analysis::WriteLog> writes = writeCollector.collectRegionWrites(this->m_traceSession, batch[i]);
+                std::vector<analysis::WriteLog> writes = writeCollector.collectRegionWrites(this->m_traceSession, first + i);
                 ++this->m_timings->replayPasses;
 
                 if (this->m_cancel.cancelled()) return false;

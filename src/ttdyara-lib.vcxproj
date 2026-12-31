@@ -109,12 +109,13 @@
     <ClCompile Include="core\ScanRunner.cpp" />
     <ClCompile Include="core\Text.cpp" />
     <ClCompile Include="discovery\DiscoveryPass.cpp" />
-    <ClCompile Include="discovery\Region.cpp" />
+    <ClCompile Include="discovery\RegionLifetimes.cpp" />
+    <ClCompile Include="discovery\WriteRouter.cpp" />
     <ClCompile Include="report\JsonWriter.cpp" />
     <ClCompile Include="report\MatchAggregator.cpp" />
     <ClCompile Include="report\SnapshotDumper.cpp" />
     <ClCompile Include="scan\YaraEngine.cpp" />
-    <ClCompile Include="ttd\GuestAbi.cpp" />
+    <ClCompile Include="ttd\GuestArch.cpp" />
     <ClCompile Include="ttd\Memory.cpp" />
     <ClCompile Include="ttd\ParallelReplay.cpp" />
     <ClCompile Include="ttd\SymbolResolver.cpp" />
@@ -139,7 +140,10 @@
     <ClInclude Include="core\Text.hpp" />
     <ClInclude Include="discovery\DiscoveryPass.hpp" />
     <ClInclude Include="discovery\DiscoveryStrategy.hpp" />
+    <ClInclude Include="discovery\ProcessActivity.hpp" />
     <ClInclude Include="discovery\Region.hpp" />
+    <ClInclude Include="discovery\RegionLifetimes.hpp" />
+    <ClInclude Include="discovery\WriteRouter.hpp" />
     <ClInclude Include="report\AnalysisReport.hpp" />
     <ClInclude Include="report\JsonWriter.hpp" />
     <ClInclude Include="report\MatchAggregator.hpp" />
@@ -147,7 +151,7 @@
     <ClInclude Include="report\SnapshotDumper.hpp" />
     <ClInclude Include="scan\Scanner.hpp" />
     <ClInclude Include="scan\YaraEngine.hpp" />
-    <ClInclude Include="ttd\GuestAbi.hpp" />
+    <ClInclude Include="ttd\GuestArch.hpp" />
     <ClInclude Include="ttd\Memory.hpp" />
     <ClInclude Include="ttd\ParallelReplay.hpp" />
     <ClInclude Include="ttd\SymbolResolver.hpp" />

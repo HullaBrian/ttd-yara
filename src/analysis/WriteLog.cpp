@@ -61,6 +61,7 @@ namespace ttdyara::analysis {
     WriteLog WriteLog::merge(std::vector<WriteLog>&& parts) {
         // Consecutive events of one part in ascending order, as pieces of the chunks holding them
         struct Run {
+            size_t appended = 0;  // place in append order
             std::vector<std::span<WriteEvent const>> pieces;
             TTD::Replay::Position const& first() const { return this->pieces.front().front().position; }
             TTD::Replay::Position const& last() const { return this->pieces.back().back().position; }
@@ -86,7 +87,7 @@ namespace ttdyara::analysis {
                     if (previous == nullptr || earlier(events[i], *previous)) {
                         if (i > pieceStart) runs.back().pieces.emplace_back(events.data() + pieceStart, i - pieceStart);
                         pieceStart = i;
-                        runs.emplace_back();
+                        runs.push_back(Run{ runs.size(), {} });
                     }
                     previous = &events[i];
                 }
@@ -108,11 +109,14 @@ namespace ttdyara::analysis {
             // are copied out and sorted event by event.
             TTD::Replay::Position last = runs[begin].last();
             size_t end = begin + 1;
-            for (; end < runs.size() && runs[end].first() < last; ++end) last = (std::max)(last, runs[end].last());
+            for (; end < runs.size() && runs[end].first() <= last; ++end) last = (std::max)(last, runs[end].last());
 
             if (end - begin == 1) {
                 merged.m_order.insert(merged.m_order.end(), runs[begin].pieces.begin(), runs[begin].pieces.end());
             } else {
+                // Back in append order, which is what the stable sort keeps for equal positions
+                std::sort(runs.begin() + begin, runs.begin() + end, [](Run const& left, Run const& right) { return left.appended < right.appended; });
+
                 std::vector<WriteEvent> events;
                 for (size_t run = begin; run < end; ++run) {
                     for (std::span<WriteEvent const> const piece : runs[run].pieces) events.insert(events.end(), piece.begin(), piece.end());

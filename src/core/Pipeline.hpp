@@ -7,11 +7,13 @@
 #include "../report/Reporter.hpp"
 #include "../scan/Scanner.hpp"
 #include "../ttd/TraceSession.hpp"
+#include "../ttd/WriteCollector.hpp"
 #include "Cancel.hpp"
 #include "Log.hpp"
 #include "RegionAnalyzer.hpp"
 #include "ScanOptions.hpp"
 
+#include <cstddef>
 #include <span>
 
 namespace ttdyara {
@@ -38,7 +40,9 @@ namespace ttdyara {
             // batch short.
             bool analyzeBatch(
                 RegionAnalyzer& analyzer,
+                ttd::WriteCollector& writeCollector,
                 std::span<discovery::Region const> batch,
+                size_t first,  // the batch's place among all the regions
                 uint64_t budget,
                 report::AnalysisReport& analysisReport
             );

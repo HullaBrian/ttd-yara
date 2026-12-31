@@ -144,6 +144,8 @@ namespace ttdyara {
         regionReport.base = job->region.base;
         regionReport.size = job->region.size;
         regionReport.classification = job->region.classification();
+        regionReport.allocatedAt = job->region.allocatedAt;
+        regionReport.freedAt = job->region.freedAt;
         regionReport.writeCount = writeLog.size();
 
         uint64_t nextIndex = 0;

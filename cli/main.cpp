@@ -92,6 +92,7 @@ int main(int argc, char* argv[]) {
     try {
         ttdyara::Report const report = ttdyara::scan(options.scan);
 
+        cli::printOtherProcesses(report.otherProcesses(), verbose);
         cli::printSummary(report.regionCount(), report.matchedRegionCount(), report.timings().totalMs);
 
         if (options.showTimings) cli::printTimings(report.timings());

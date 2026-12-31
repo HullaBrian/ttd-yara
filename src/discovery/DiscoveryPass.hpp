@@ -5,12 +5,19 @@
 #include "../core/Log.hpp"
 #include "../ttd/TraceSession.hpp"
 #include "DiscoveryStrategy.hpp"
+#include "ProcessActivity.hpp"
 #include "Region.hpp"
 
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace ttdyara::discovery {
+    struct Discovery {
+        std::vector<Region> regions;  // sorted by base, then by age
+        std::vector<ProcessActivity> otherProcesses;
+    };
+
     // Discovers address-space changes from KernelCall gap events. Gap events are emitted below
     // guest control, so this sees both ordinary ntdll calls and hand-written direct syscalls.
     // A second replay resolves kernel-written out-parameters and NTSTATUS values.
@@ -21,7 +28,7 @@ namespace ttdyara::discovery {
                 , m_cancel(std::move(cancel))
             {}
 
-            MemoryRegions run(ttd::TraceSession& traceSession);
+            Discovery run(ttd::TraceSession& traceSession);
 
             uint32_t replayPasses() const { return this->m_replayPasses; }
         private:

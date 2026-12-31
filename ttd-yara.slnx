@@ -4,4 +4,5 @@
   </Configurations>
   <Project Path="src/ttdyara-lib.vcxproj" Id="0fb3d98b-0310-4b16-aca7-e08fa67bb55e" />
   <Project Path="cli/ttd-yara-cli.vcxproj" Id="20e01737-4fe3-44a4-b883-6e4ab5985657" />
+  <Project Path="tests/ttdyara-tests.vcxproj" Id="c9a6d2f1-6a0e-4f0e-9d57-2b1f1c7f3a84" />
 </Solution>
