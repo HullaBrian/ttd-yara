@@ -1,7 +1,6 @@
 #include "ScanRunner.hpp"
 
 #include "../discovery/DiscoveryPass.hpp"
-#include "../discovery/RegionProviders.hpp"
 #include "../scan/YaraEngine.hpp"
 #include "../ttd/TraceSession.hpp"
 #include "Errors.hpp"
@@ -35,13 +34,8 @@ namespace ttdyara {
 
         if (cancel.cancelled()) throw Cancelled();
 
-        // Providers finalize in registration order, and the protection classifier only reclassifies
-        // what the other two found, so it goes last
-        log.info("Building filters...");
+        log.debug("Building syscall discovery table...");
         discovery::DiscoveryPass discoveryPass(log, cancel, options.discoveryStrategy);
-        discoveryPass.addProvider<discovery::NtAllocateVirtualMemoryProvider>(traceSession);
-        discoveryPass.addProvider<discovery::NtMapViewOfSectionProvider>(traceSession);
-        discoveryPass.addProvider<discovery::NtProtectVirtualMemoryProvider>(traceSession);
 
         Pipeline pipeline(options, traceSession, discoveryPass, *yaraEngine, reporter, log, cancel);
         report::AnalysisReport analysisReport = pipeline.run();

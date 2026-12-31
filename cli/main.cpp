@@ -57,8 +57,6 @@ namespace {
             return false;
         }
 
-        cli::consoleStream() << "[+] Wrote JSON report to " << path << '\n';
-
         return true;
     }
 }
@@ -85,15 +83,16 @@ int main(int argc, char* argv[]) {
     // Everything below drives ttdyara.dll through its public API, the same way any other host
     // would: log lines, per-region results as they complete, and cooperative cancellation
     options.scan.onLog = cli::printLogLine;
-    options.scan.onRegion = [](ttdyara::ReportView const& report, size_t regionIndex) {
-        cli::printRegion(report.region(regionIndex));
+    bool const verbose = options.scan.logLevel >= TTDYARA_LOG_DEBUG;
+    options.scan.onRegion = [verbose](ttdyara::ReportView const& report, size_t regionIndex) {
+        cli::printRegion(report.region(regionIndex), verbose);
     };
     options.scan.isCancelled = [] { return g_interrupted.load(std::memory_order_relaxed); };
 
     try {
         ttdyara::Report const report = ttdyara::scan(options.scan);
 
-        cli::printSummary(report.regionCount(), report.matchedRegionCount());
+        cli::printSummary(report.regionCount(), report.matchedRegionCount(), report.timings().totalMs);
 
         if (options.showTimings) cli::printTimings(report.timings());
 
@@ -107,8 +106,6 @@ int main(int argc, char* argv[]) {
         std::cerr << "[-] " << e.what() << '\n';
         return ExitFailed;
     }
-
-    cli::consoleStream() << "[+] Exiting...\n";
 
     return ExitOk;
 }

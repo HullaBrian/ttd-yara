@@ -3,7 +3,6 @@
 
 #include "../analysis/WriteLog.hpp"
 #include "../core/Cancel.hpp"
-#include "../core/Log.hpp"
 #include "../discovery/Region.hpp"
 #include "TraceSession.hpp"
 
@@ -13,23 +12,21 @@
 namespace ttdyara::ttd {
     // What one batched collection produced. Parallel to the batch: entry i belongs to region i.
     struct BatchWrites {
-        std::vector<analysis::WriteLog> logs;
-        // A region whose log hit the budget. Its log is incomplete and must be discarded; the
-        // caller re-collects it on its own, where it is the only claim on memory.
+        // Each region's writes as the engine's threads logged them, one part per thread. Merging
+        // is left to whoever analyzes the region, so that it too runs in parallel.
+        std::vector<std::vector<analysis::WriteLog>> parts;
+        // A region dropped to keep the batch inside its budget. Its log is incomplete and already
+        // gone; the caller re-collects it on its own, where it is the only claim on memory.
         std::vector<bool> demoted;
     };
 
     class WriteCollector {
         public:
-            explicit WriteCollector(CancelToken cancel = {}, Log const& log = {})
+            explicit WriteCollector(CancelToken cancel = {})
                 : m_cancel(std::move(cancel))
-                , m_log(log)
             {}
 
-            // Watches every region in the batch across ONE sequential ReplayForward, and returns
-            // each one's writes in chronological order. The engine seeks from write to write using
-            // the index, so watching N disjoint ranges in one pass costs roughly the union of what
-            // N separate passes would each have sought through, rather than N times the trace.
+            // Watches every region in the batch across one parallel replay of the trace.
             //
             // Regions must be non-overlapping and sorted by base, which is how MemoryRegions
             // iterates. A cancelled run returns what it had, which the caller discards.
@@ -45,10 +42,9 @@ namespace ttdyara::ttd {
 
             // One region on its own. Equivalent to a batch of one, and used both for the
             // no-batching fallback and to re-collect a region the batch had to demote.
-            analysis::WriteLog collectRegionWrites(TraceSession& traceSession, discovery::Region const& region);
+            std::vector<analysis::WriteLog> collectRegionWrites(TraceSession& traceSession, discovery::Region const& region);
         private:
             CancelToken m_cancel;
-            Log m_log;
     };
 }
 

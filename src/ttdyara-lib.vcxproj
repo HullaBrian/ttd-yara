@@ -105,6 +105,7 @@
     <ClCompile Include="api\Api.cpp" />
     <ClCompile Include="api\ApiReport.cpp" />
     <ClCompile Include="core\Pipeline.cpp" />
+    <ClCompile Include="core\RegionAnalyzer.cpp" />
     <ClCompile Include="core\ScanRunner.cpp" />
     <ClCompile Include="core\Text.cpp" />
     <ClCompile Include="discovery\DiscoveryPass.cpp" />
@@ -120,6 +121,7 @@
     <ClCompile Include="ttd\Memory.cpp" />
     <ClCompile Include="ttd\OutParamResolver.cpp" />
     <ClCompile Include="ttd\OutParamRetry.cpp" />
+    <ClCompile Include="ttd\ParallelReplay.cpp" />
     <ClCompile Include="ttd\SymbolResolver.cpp" />
     <ClCompile Include="ttd\TraceSession.cpp" />
     <ClCompile Include="ttd\WriteCollector.cpp" />
@@ -135,6 +137,7 @@
     <ClInclude Include="core\Errors.hpp" />
     <ClInclude Include="core\Log.hpp" />
     <ClInclude Include="core\Pipeline.hpp" />
+    <ClInclude Include="core\RegionAnalyzer.hpp" />
     <ClInclude Include="core\ScanOptions.hpp" />
     <ClInclude Include="core\ScanRunner.hpp" />
     <ClInclude Include="core\Stopwatch.hpp" />
@@ -157,6 +160,7 @@
     <ClInclude Include="ttd\Memory.hpp" />
     <ClInclude Include="ttd\OutParamResolver.hpp" />
     <ClInclude Include="ttd\OutParamRetry.hpp" />
+    <ClInclude Include="ttd\ParallelReplay.hpp" />
     <ClInclude Include="ttd\SymbolResolver.hpp" />
     <ClInclude Include="ttd\TraceSession.hpp" />
     <ClInclude Include="ttd\WriteCollector.hpp" />

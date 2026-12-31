@@ -2,6 +2,7 @@
 
 #include <format>
 #include <iostream>
+#include <string>
 
 namespace cli {
     namespace {
@@ -26,48 +27,46 @@ namespace cli {
         stream << levelPrefix(level) << ' ' << message << '\n';
     }
 
-    void printRegion(ttdyara::Region const& region) {
-        consoleStream() << std::format(
-            "[!] Region {:#x} ({:#x} bytes, {} write(s), {} scan(s), stride {}) [{}] - ",
+    void printRegion(ttdyara::Region const& region, bool verbose) {
+        if (!region.matched() && !verbose) return;
+
+        std::ostream& console = consoleStream();
+        console << std::format(
+            "{} {:#x} ({:#x} bytes, {})",
+            region.matched() ? "[!]" : "[.]",
             region.base,
             region.size,
-            region.writeCount,
-            region.scanCount,
-            region.stride,
             region.executable ? "exec" : "data"
         );
-
-        if (!region.matched()) {
-            consoleStream() << "no matches.\n";
-            return;
+        if (verbose) {
+            console << std::format(" {} write(s), {} scan(s), stride {}", region.writeCount, region.scanCount, region.stride);
         }
-
-        consoleStream() << std::format("{} unique rule(s) matched:\n", region.rules.size());
+        console << '\n';
 
         for (ttdyara::RuleHit const& rule : region.rules) {
-            consoleStream() << std::format(
-                "    [!] {}:{} (first seen {}, {} scan(s) matched)\n",
-                rule.ruleNamespace,
-                rule.identifier,
-                rule.firstSeenText,
-                rule.scanCount
-            );
+            // The namespace only says something when the rules set one
+            std::string const name = (rule.ruleNamespace == "default")
+                ? rule.identifier
+                : rule.ruleNamespace + ":" + rule.identifier;
+            console << std::format("    {} @ {}", name, rule.firstSeenText);
+            if (verbose) console << std::format(" ({} scan(s) matched)", rule.scanCount);
+            console << '\n';
 
+            if (!verbose) continue;
             for (ttdyara::StringHit const& string : rule.strings) {
-                consoleStream() << std::format("        +{:#010x} {} ({} bytes)\n", string.offset, string.identifier, string.length);
+                console << std::format("        +{:#x} {} ({} bytes)\n", string.offset, string.identifier, string.length);
             }
         }
 
-        if (!region.dumpFile.empty()) {
-            consoleStream() << std::format("    [+] Dumped first-match snapshot to {}\n", region.dumpFile);
-        }
+        if (!region.dumpFile.empty()) console << std::format("    dumped to {}\n", region.dumpFile);
     }
 
-    void printSummary(size_t regionCount, size_t matchedRegionCount) {
+    void printSummary(size_t regionCount, size_t matchedRegionCount, uint64_t totalMs) {
         consoleStream() << std::format(
-            "[+] Scanned {} region(s), {} of which matched at least one rule\n",
+            "[+] {} of {} region(s) matched in {:.1f} s\n",
+            matchedRegionCount,
             regionCount,
-            matchedRegionCount
+            static_cast<double>(totalMs) / 1000.0
         );
     }
 
@@ -83,7 +82,7 @@ namespace cli {
         consoleStream() << std::format("        trace open + index   {:>8} ms\n", timings.traceOpenMs);
         consoleStream() << std::format("        discovery            {:>8} ms\n", timings.discoveryMs);
         consoleStream() << std::format("        write collection     {:>8} ms\n", timings.collectionMs);
-        consoleStream() << std::format("        reconstruct + scan   {:>8} ms (YARA {} ms)\n", timings.reconstructionMs, timings.yaraMs);
+        consoleStream() << std::format("        reconstruct + scan   {:>8} ms (YARA {} ms over all threads)\n", timings.reconstructionMs, timings.yaraMs);
         consoleStream() << std::format("        other                {:>8} ms\n", other);
         consoleStream() << std::format("        total                {:>8} ms\n", timings.totalMs);
     }

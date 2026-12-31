@@ -24,8 +24,8 @@ namespace ttdyara {
         // share runs out is dropped from the batch and re-collected on its own. 0 picks the default.
         uint64_t writeLogBudgetBytes = 0;
 
-        // How the watched syscalls are found. The default inspects every call and return in the
-        // trace, which measured faster than seeking between the watched addresses.
+        // Retained for ABI compatibility. Discovery now uses kernel-call gap events for both
+        // values, because they also cover direct syscalls.
         discovery::DiscoveryStrategy discoveryStrategy = discovery::DiscoveryStrategy::CallReturn;
 
         // Delete an existing index file that cannot be loaded and build a fresh one

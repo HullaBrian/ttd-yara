@@ -17,16 +17,25 @@ The same code ships as two binaries:
 
 ## How it works
 
-1. **Find the regions.** The trace is replayed once while watching three `ntdll` functions:
-   - `NtAllocateVirtualMemory` for new allocations.
-   - `NtMapViewOfSection` for mapped section views. Views the loader reports as ordinary module loads are ignored.
-   - `NtProtectVirtualMemory` to mark regions that are made executable later.
-2. **Collect the writes.** The trace is replayed a second time with a write watchpoint on every region, recording the position, offset and bytes of each write. All regions share this one replay.
-3. **Rebuild and scan.** Each region's writes are applied in order to a zeroed buffer. A scan runs whenever a write is about to overwrite bytes that no scan has seen yet, and once more on the final state. An in-place decryption loop therefore produces two scans: the encrypted state and the decrypted one.
-4. **Throttle.** A stride sets the minimum number of writes between scans: 1 for executable regions and 50 for data regions by default. The stride widens further so that no region is scanned more than 256 times by default.
-5. **Report.** Each matching rule is reported once per region, with the trace position where it first matched. The command line tool also writes the snapshot from that first match to disk.
+1. **Find the regions.** A first replay consumes TTD `KernelCall` gap events and reads syscall
+   arguments at the transition, so ordinary `ntdll` calls and direct syscalls are seen alike and no
+   wrapper is hooked. `ntdll` is only read for the syscall numbers in its stubs. The tracked calls are
+   `NtAllocateVirtualMemory(Ex)`, `NtMapViewOfSection(Ex)`, and `NtProtectVirtualMemory`; operations
+   against another process are excluded.
+2. **Resolve kernel results.** A second replay watches the out-parameter slots. TTD
+   `DataMismatch`/`NewData` events identify kernel-written values, while the caller's first readback
+   recovers recorded values that produce no mismatch event. The same pass captures `NTSTATUS`, so
+   failed calls are discarded. Only page-granular values are accepted as the kernel's. Values determined
+   by the request are recovered with the kernel's documented page/allocation-granularity rounding, and
+   whatever is still missing is searched for from the call's return, on the calling thread.
+3. **Collect the writes.** The trace is replayed with a write watchpoint on every region, recording the position, offset and bytes of each write. All regions share this one replay.
+4. **Rebuild and scan.** Each region's writes are applied in order to a zeroed buffer. A scan runs whenever a write is about to overwrite bytes that no scan has seen yet, and once more on the final state. An in-place decryption loop therefore produces two scans: the encrypted state and the decrypted one.
+5. **Throttle.** A stride sets the minimum number of writes between scans: 1 for executable regions and 50 for data regions by default. The stride widens further so that no region is scanned more than 256 times by default.
+6. **Report.** Each matching rule is reported once per region, with the trace position where it first matched. A snapshot is written only when `--dump` is explicitly requested.
 
-A third replay runs only when some syscall results could not be recovered during the first. A 72 MB trace with 68 regions takes about a second.
+Discovery uses two whole-trace replays; batched write collection normally adds one more. The engine
+replays each of them on several threads, and what they record is put back in trace order by position.
+Regions are rebuilt and scanned on worker threads too. The report does not depend on thread timing.
 
 ## Building
 
@@ -83,16 +92,16 @@ Options placed after `-m` override the preset.
 | `--full-scan` | Same as mode `3`: no stride and no cap. |
 | `--non-exec-scan-interval N` | Stride for data regions. Default `50`. |
 | `--max-scans-per-region K` | Cap on scans per region. `0` removes the cap. Default `256`. |
-| `--no-dump` | Do not write snapshot dumps. |
-| `--dump-dir <path>` | Directory for dumps, created if missing. Default: the current directory. |
+| `--dump` | Write the first matching snapshot of each region to disk. Off by default. |
+| `--dump-dir <path>` | Directory for dumps, created if missing. Implies `--dump`. Default: the current directory. |
 | `--json-out <path>` | Also write the report as JSON. With `-` the JSON goes to stdout and the console output moves to stderr. |
 | `--rebuild-index` | Replace an `.idx` file the replay engine cannot load. |
-| `-v`, `--verbose` | Include debug messages. |
+| `-v`, `--verbose` | Also show regions without matches, matched string offsets, scan counts and debug messages. |
 | `--timings` | Print time spent per stage and the number of trace replays. |
 | `--batch-regions N` | Regions collected per replay. Default `256`. |
 | `--no-batch` | One replay per region. Much slower; only useful for comparison. |
 | `--batch-budget-mb M` | Memory cap for the write logs of one replay. When a replay goes over, its largest region is collected again on its own. Default `1024`. |
-| `--sweep-discovery` | Alternative region discovery that seeks between calls instead of inspecting every call. Slower on the trace measured, but a second implementation to check results against. |
+| `--sweep-discovery` | Legacy compatibility option. Gap-event discovery is used either way. |
 | `-h`, `--help` | Show help. |
 
 `Ctrl+C` stops a run. Regions already scanned are still printed, but no JSON report is written.
@@ -121,24 +130,18 @@ ttd-yara.exe C:\traces\sample.run C:\rules\malware.yar -m 2 --max-scans-per-regi
 
 ## Reading the output
 
-Output from a trace of `regsvr32` loading a Cobalt Strike beacon, shortened to one region of each kind and some of its matches:
+Only regions with a match are printed, one line per rule, followed by a summary:
 
 ```
-[+] Collecting writes and scanning 39 region(s)...
-[!] Region 0x912000 (0x2000 bytes, 13084 write(s), 96 scan(s), stride 52) [data] - no matches.
-[!] Region 0xdc0000 (0x53000 bytes, 338663 write(s), 1 scan(s), stride 1323) [exec] - 3 unique rule(s) matched:
-    [!] default:Windows_Trojan_CobaltStrike_f0b627fc (first seen 105a:4d3, 1 scan(s) matched)
-        +0x0001a6d8 $beacon_loader_x64 (30 bytes)
-    [!] default:Windows_Trojan_CobaltStrike_3dc22d14 (first seen 105a:4d3, 1 scan(s) matched)
-        +0x000346b3 $a1 (29 bytes)
-        +0x00034687 $a2 (15 bytes)
-    [+] Dumped first-match snapshot to dump_105a_4d3_dc0000.bin
-[+] Scanned 39 region(s), 2 of which matched at least one rule
+[!] 0xdc0000 (0x53000 bytes, exec)
+    Windows_Trojan_CobaltStrike_f0b627fc @ 105a:4d3
+    Windows_Trojan_CobaltStrike_3dc22d14 @ 105a:4d3
+[+] 2 of 39 region(s) matched in 0.8 s
 ```
 
-- **Region line:** base address, size, recorded writes, YARA scans run, and the stride used. `[exec]` means the region was executable at some point; `[data]` means it never was.
-- **Rule line:** `namespace:rule`, then the trace position of the first match as `sequence:steps` in hex. Open the trace in WinDbg and run `!tt 105a:4d3` to go to that moment.
-- **String lines:** matched strings with their offsets from the region base.
+- **Region line:** base address and size. `exec` means the region was executable at some point; `data` means it never was.
+- **Rule line:** the rule, prefixed with its namespace unless that is `default`, then the trace position of the first match as `sequence:steps` in hex. Open the trace in WinDbg and run `!tt 105a:4d3` to go to that moment.
+- **With `-v`:** regions without a match, each region's recorded writes, YARA scans and stride, how many scans each rule matched, and every matched string with its offset from the region base.
 - **Dump:** the snapshot that first matched, saved as `dump_<sequence>_<steps>_<base>.bin`.
 
 The JSON report holds the same data for every region, matched or not. Addresses, offsets and sizes are hex strings so that 64-bit values survive any JSON parser. Each string match carries its region offset and absolute address. Each rule carries its first position both as the `!tt` string and as separate `sequence` and `steps` fields.
@@ -194,9 +197,9 @@ Key rules of the API:
 
 - **`TTDReplay.dll could not be loaded`:** copy `TTDReplay.dll` and `TTDReplayCPU.dll` from WinDbg next to `ttdyara.dll`.
 - **`Index build did not complete (status: Unloadable)`:** the existing `.idx` is corrupt or from another TTD version. Run again with `--rebuild-index`.
-- **`Could not resolve ... for a deferred ... call, skipping it`:** the program never read back a value the kernel returned, so it is not in the trace. A few of these are normal.
+- **A region seems to be missing:** run with `-v`. The `Ignored ...` line counts the calls that failed, targeted another process, or whose result was never recorded.
 - **No regions or too few:** the recording probably started after the allocations were made. Record from launch.
-- **High memory use:** each recorded write costs 32 bytes, plus its payload when wider than 8 bytes. Lower `--batch-budget-mb` or `--batch-regions`, at the cost of extra replays.
+- **High memory use:** each recorded write costs 32 bytes, plus its payload when wider than 8 bytes. Up to 256 MB of snapshots may also be waiting to be scanned. Lower `--batch-budget-mb` or `--batch-regions`, at the cost of extra replays.
 - **Rules never match:** rules that depend on file structure, file size or the `pe` module do not apply to memory regions. Use string and byte pattern rules.
 
 ## Limitations
@@ -205,7 +208,8 @@ Key rules of the API:
 - Only memory allocated during the recording is scanned. The main image and normally loaded DLLs are out of scope.
 - Executable or data classification comes from memory protection. It affects how often a region is scanned, never whether it is scanned.
 - The rebuilt buffer starts zeroed, so a byte written as `0x00` cannot be told from an untouched one, and all-zero states are not scanned.
-- The first allocation at an address defines the region. Frees are not tracked, so a larger allocation later made at the same base is scanned only over the original extent.
+- Frees are not modelled. Overlapping allocations at the same address are merged into a high-water
+  range so content from an earlier, freed lifetime remains scannable.
 - Regions larger than 1 GiB are skipped with a warning.
 - Only the first matching snapshot of each region is dumped.
 

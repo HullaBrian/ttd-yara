@@ -7,8 +7,8 @@
 
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <utility>
+#include <vector>
 
 namespace ttdyara::analysis {
     struct ScanConfig {
@@ -23,16 +23,22 @@ namespace ttdyara::analysis {
         bool cancelled = false;
     };
 
-    // Coalesced set of byte ranges written since the last scan. A write landing on one of these is
-    // about to destroy bytes no scan has seen yet, which is the scan trigger.
-    class DirtyIntervals {
+    // The bytes written since the last scan, one bit each. A write landing on one of these is about
+    // to destroy bytes no scan has seen yet, which is the scan trigger. A bitmap rather than a set
+    // of ranges because both calls run once per write, and a store covers one or two words of it.
+    class DirtyBytes {
         public:
+            explicit DirtyBytes(uint64_t size) : m_words(static_cast<size_t>((size + 63) / 64), 0) {}
+
+            // Ranges are half open and must lie inside the size given above
             void add(uint64_t low, uint64_t high);
             bool overlaps(uint64_t low, uint64_t high) const;
-            void clear() { this->m_intervals.clear(); }
+            void clear();
         private:
-            // Maps interval start to interval end. Never contains overlapping or touching entries.
-            std::map<uint64_t, uint64_t> m_intervals;
+            std::vector<uint64_t> m_words;
+            // The words touched since the last clear, so clearing a large region stays cheap
+            size_t m_firstWord = SIZE_MAX;
+            size_t m_lastWord = 0;
     };
 
     // Decides which of a region's intermediate states are worth scanning and hands each to the

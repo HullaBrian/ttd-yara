@@ -4,6 +4,9 @@
 #include "../core/Log.hpp"
 #include "GuestAbi.hpp"
 
+#include <span>
+#include <vector>
+
 #include <TTD/IReplayEngine.h>
 
 namespace ttdyara::ttd {
@@ -25,6 +28,16 @@ namespace ttdyara::ttd {
         TTD::Replay::ICursorView const* cursor,
         TTD::GuestAddress moduleBase,
         char const* exportName,
+        GuestArch* arch = nullptr,
+        Log const& log = Log()
+    );
+
+    // The same for several exports in one walk of the name table. The answers line up with
+    // exportNames, Null where resolveExport would have returned it.
+    std::vector<TTD::GuestAddress> resolveExports(
+        TTD::Replay::ICursorView const* cursor,
+        TTD::GuestAddress moduleBase,
+        std::span<char const* const> exportNames,
         GuestArch* arch = nullptr,
         Log const& log = Log()
     );

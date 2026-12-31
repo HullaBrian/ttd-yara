@@ -4,6 +4,8 @@
 
 #include <cstddef>
 #include <cstring>
+#include <algorithm>
+#include <string_view>
 #include <format>
 #include <string>
 #include <vector>
@@ -151,76 +153,85 @@ namespace ttdyara::ttd {
         GuestArch* arch,
         Log const& log
     ) {
+        return resolveExports(cursor, moduleBase, std::span(&exportName, 1), arch, log).front();
+    }
+
+    std::vector<TTD::GuestAddress> resolveExports(
+        TTD::Replay::ICursorView const* cursor,
+        TTD::GuestAddress moduleBase,
+        std::span<char const* const> exportNames,
+        GuestArch* arch,
+        Log const& log
+    ) {
+        std::vector<TTD::GuestAddress> found(exportNames.size(), NotFound);
         if (arch != nullptr) *arch = GuestArch::Unknown;
 
         PeHeaders pe;
-        if (!readPeHeaders(cursor, moduleBase, pe)) return NotFound;
+        if (!readPeHeaders(cursor, moduleBase, pe)) return found;
 
         if (arch != nullptr) *arch = pe.arch;
-        if (pe.exportDirectory.Size == 0) return NotFound;
+        if (pe.exportDirectory.Size == 0) return found;
 
         IMAGE_EXPORT_DIRECTORY exports{};
-        if (!readMemory(cursor, moduleBase + pe.exportDirectory.VirtualAddress, sizeof(exports), &exports)) return NotFound;
+        if (!readMemory(cursor, moduleBase + pe.exportDirectory.VirtualAddress, sizeof(exports), &exports)) return found;
 
         std::vector<DWORD> functionRvas(exports.NumberOfFunctions);
         std::vector<DWORD> nameRvas(exports.NumberOfNames);
         std::vector<WORD> ordinals(exports.NumberOfNames);
-        if (functionRvas.empty() || nameRvas.empty()) return NotFound;
+        if (functionRvas.empty() || nameRvas.empty()) return found;
 
-        if (!readMemory(cursor, moduleBase + exports.AddressOfFunctions, functionRvas.size() * sizeof(DWORD), functionRvas.data())) return NotFound;
-        if (!readMemory(cursor, moduleBase + exports.AddressOfNames, nameRvas.size() * sizeof(DWORD), nameRvas.data())) return NotFound;
-        if (!readMemory(cursor, moduleBase + exports.AddressOfNameOrdinals, ordinals.size() * sizeof(WORD), ordinals.data())) return NotFound;
+        if (!readMemory(cursor, moduleBase + exports.AddressOfFunctions, functionRvas.size() * sizeof(DWORD), functionRvas.data())) return found;
+        if (!readMemory(cursor, moduleBase + exports.AddressOfNames, nameRvas.size() * sizeof(DWORD), nameRvas.data())) return found;
+        if (!readMemory(cursor, moduleBase + exports.AddressOfNameOrdinals, ordinals.size() * sizeof(WORD), ordinals.data())) return found;
 
-        TTD::GuestAddress found = NotFound;
-        // Whether the wanted name was reached at all. Not the same as having an address for it: a
+        // How many wanted names were reached at all. Not the same as having an address for them: a
         // forwarder resolves to nothing, and that is a real answer rather than an unread entry.
-        bool nameMatched = false;
+        size_t namesMatched = 0;
         // Entries whose name bytes are not all in the trace. Counted rather than reported one by
         // one, because a module whose name table is partly unrecorded produces a run of them.
         size_t truncatedNames = 0;
 
-        for (DWORD i = 0; i < exports.NumberOfNames; ++i) {
+        for (DWORD i = 0; i < exports.NumberOfNames && namesMatched < exportNames.size(); ++i) {
             bool complete = false;
             std::string const name = readBoundedString(cursor, moduleBase + nameRvas[i], MaxExportNameLength, complete);
 
-            // A prefix cannot be compared honestly against the wanted name in either direction, so
+            // A prefix cannot be compared honestly against a wanted name in either direction, so
             // this entry is passed over rather than answered wrongly
             if (!complete) {
                 ++truncatedNames;
                 continue;
             }
 
-            if (name != exportName) continue;
+            auto const wanted = std::find(exportNames.begin(), exportNames.end(), std::string_view(name));
+            if (wanted == exportNames.end()) continue;
 
-            nameMatched = true;
+            ++namesMatched;
 
             WORD const ordinal = ordinals[i];
-            if (ordinal >= exports.NumberOfFunctions) break;
+            if (ordinal >= exports.NumberOfFunctions) continue;
 
             DWORD const functionRva = functionRvas[ordinal];
             // An address inside the export directory is a forwarder string, not code
             if (functionRva >= pe.exportDirectory.VirtualAddress && functionRva < pe.exportDirectory.VirtualAddress + pe.exportDirectory.Size) {
-                break;
+                continue;
             }
 
-            found = moduleBase + functionRva;
-            break;
+            found[static_cast<size_t>(wanted - exportNames.begin())] = moduleBase + functionRva;
         }
 
         if (truncatedNames != 0) {
-            // Not having reached the name is no evidence the export is absent: the entry naming it
-            // may be one of the ones that could not be read, and every later lookup in this module
-            // is unreliable for the same reason. Having reached it anyway leaves the same fact
-            // worth no more than a debug line.
+            // Not having reached a name is no evidence the export is absent: the entry naming it
+            // may be one of the ones that could not be read. Having reached them all anyway leaves
+            // the same fact worth no more than a debug line.
+            bool const allMatched = namesMatched == exportNames.size();
             log.write(
-                nameMatched ? LogLevel::Debug : LogLevel::Warn,
+                allMatched ? LogLevel::Debug : LogLevel::Warn,
                 std::format(
-                    "{} of the {} export name(s) of the module at {:#x} are not fully recorded, so the lookup of {} {}",
+                    "{} of the {} export name(s) of the module at {:#x} are not fully recorded{}",
                     truncatedNames,
                     static_cast<uint32_t>(exports.NumberOfNames),
                     static_cast<uint64_t>(moduleBase),
-                    exportName,
-                    nameMatched ? "passed over them" : "may be a false miss"
+                    allMatched ? "" : ", so some lookups in it may be false misses"
                 )
             );
         }

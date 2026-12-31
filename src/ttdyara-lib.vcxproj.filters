@@ -69,6 +69,12 @@
     <ClCompile Include="report\SnapshotDumper.cpp">
       <Filter>report</Filter>
     </ClCompile>
+    <ClCompile Include="ttd\ParallelReplay.cpp">
+      <Filter>ttd</Filter>
+    </ClCompile>
+    <ClCompile Include="core\RegionAnalyzer.cpp">
+      <Filter>core</Filter>
+    </ClCompile>
     <ClCompile Include="scan\YaraEngine.cpp">
       <Filter>scan</Filter>
     </ClCompile>
@@ -155,6 +161,12 @@
     <ClInclude Include="scan\Scanner.hpp">
       <Filter>scan</Filter>
     </ClInclude>
+    <ClInclude Include="ttd\ParallelReplay.hpp">
+      <Filter>ttd</Filter>
+    </ClInclude>
+    <ClInclude Include="core\RegionAnalyzer.hpp">
+      <Filter>core</Filter>
+    </ClInclude>
     <ClInclude Include="scan\YaraEngine.hpp">
       <Filter>scan</Filter>
     </ClInclude>

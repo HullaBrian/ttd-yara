@@ -228,8 +228,7 @@ namespace ttdyara {
         unsigned maxRegionsPerPass = 0;
         // Ceiling on the write logs one batched pass holds at once. 0 = the library default (1 GiB).
         uint64_t writeLogBudgetBytes = 0;
-        // How the watched allocation syscalls are found. The default walks every call and return;
-        // TTDYARA_DISCOVERY_EXECUTE_SWEEP seeks between the watched addresses instead.
+        // Retained for ABI compatibility. Both values use KernelCall gap-event discovery.
         uint32_t discoveryStrategy = TTDYARA_DISCOVERY_CALL_RETURN;
 
         TtdYaraLogLevel logLevel = TTDYARA_LOG_INFO;

@@ -174,10 +174,8 @@ typedef struct TtdYaraScanOptions {
     uint64_t writeLogBudgetBytes;
 
     /*
-     * How the watched allocation syscalls are found. 0 (the default) inspects every call and return
-     * in one replay. 1 instead seeks between executions of the watched addresses, in two filtered
-     * replays: measured slower on a 72 MB trace, but it scales with the trace rather than with the
-     * instruction count, and it is an independent implementation to check a region set against.
+     * Retained for ABI compatibility. Both defined values use KernelCall gap-event discovery,
+     * which covers ordinary ntdll calls and direct syscalls.
      */
     uint32_t discoveryStrategy;
 } TtdYaraScanOptions;
@@ -238,8 +236,8 @@ typedef struct TtdYaraTimings {
     uint64_t traceOpenMs;      /* engine init, plus an index build when one was needed */
     uint64_t discoveryMs;      /* the replay that finds regions, plus deferred out-params */
     uint64_t collectionMs;     /* replays that collect writes */
-    uint64_t reconstructionMs; /* host-side shadow replay and scan scheduling, YARA included */
-    uint64_t yaraMs;           /* the YARA share of reconstructionMs */
+    uint64_t reconstructionMs; /* waiting for regions to be rebuilt and scanned */
+    uint64_t yaraMs;           /* inside YARA, summed over threads: can exceed reconstructionMs */
     uint64_t totalMs;
 } TtdYaraTimings;
 

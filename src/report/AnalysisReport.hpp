@@ -50,8 +50,8 @@ namespace ttdyara::report {
         uint64_t traceOpenMs = 0;      // engine init, plus an index build when one was needed
         uint64_t discoveryMs = 0;      // the replay that finds regions, plus deferred out-params
         uint64_t collectionUs = 0;     // replays that collect writes
-        uint64_t reconstructionUs = 0; // host-side shadow replay and scan scheduling, YARA included
-        uint64_t yaraUs = 0;           // the YARA share of reconstructionUs
+        uint64_t reconstructionUs = 0; // time spent waiting for regions to be rebuilt and scanned
+        uint64_t yaraUs = 0;           // time inside YARA summed over threads, so it can exceed the above
         uint64_t totalMs = 0;
         uint32_t replayPasses = 0;
     };

@@ -52,6 +52,36 @@ namespace ttdyara::scan {
             return CALLBACK_CONTINUE;
         }
 
+        // Compiled rules are read-only while scanning, so any number of these can share them
+        class YaraSession : public ScanSession {
+            public:
+                explicit YaraSession(YR_RULES* rules) {
+                    if (yr_scanner_create(rules, &this->m_scanner) != ERROR_SUCCESS) {
+                        throw RulesError("Failed to create a YARA scanner");
+                    }
+
+                    yr_scanner_set_flags(this->m_scanner, SCAN_FLAGS_REPORT_RULES_MATCHING);
+                }
+
+                ~YaraSession() override { yr_scanner_destroy(this->m_scanner); }
+
+                YaraSession(YaraSession const&) = delete;
+                YaraSession& operator=(YaraSession const&) = delete;
+
+                ScanResult scan(uint8_t const* data, size_t size) override {
+                    ScanResult result;
+                    if (data == nullptr || size == 0) return result;
+
+                    yr_scanner_set_callback(this->m_scanner, onScanMessage, &result.matches);
+                    result.error = yr_scanner_scan_mem(this->m_scanner, data, size);
+                    if (result.error != ERROR_SUCCESS) result.matches.clear();
+
+                    return result;
+                }
+            private:
+                YR_SCANNER* m_scanner = nullptr;
+        };
+
         // The compiler is only needed while the rules are being built, and every failure path below
         // has to release it
         class CompilerHandle {
@@ -130,7 +160,7 @@ namespace ttdyara::scan {
         }
 
         engine->m_rules = finishCompile(compiler);
-        log.info("Compiled {}", rulesFilePath);
+        log.debug("Compiled {}", rulesFilePath);
 
         return engine;
     }
@@ -147,30 +177,12 @@ namespace ttdyara::scan {
         }
 
         engine->m_rules = finishCompile(compiler);
-        log.info("Compiled {} bytes of rules", rulesSource.size());
+        log.debug("Compiled {} bytes of rules", rulesSource.size());
 
         return engine;
     }
 
-    std::vector<RuleMatch> YaraEngine::scan(uint8_t const* data, size_t size) {
-        std::vector<RuleMatch> matches;
-        if (this->m_rules == nullptr || data == nullptr || size == 0) return matches;
-
-        int const result = yr_rules_scan_mem(
-            this->m_rules,
-            data,
-            size,
-            SCAN_FLAGS_REPORT_RULES_MATCHING,
-            onScanMessage,
-            &matches,
-            0  // no timeout
-        );
-
-        if (result != ERROR_SUCCESS) {
-            this->m_log.error("YARA scan failed with error {}", result);
-            matches.clear();
-        }
-
-        return matches;
+    std::unique_ptr<ScanSession> YaraEngine::newSession() {
+        return std::make_unique<YaraSession>(this->m_rules);
     }
 }

@@ -27,7 +27,7 @@ namespace ttdyara::scan {
             YaraEngine(YaraEngine const&) = delete;
             YaraEngine& operator=(YaraEngine const&) = delete;
 
-            std::vector<RuleMatch> scan(uint8_t const* data, size_t size) override;
+            std::unique_ptr<ScanSession> newSession() override;
         private:
             // Initializes the library. Private: use the factories, which also compile the rules.
             explicit YaraEngine(Log const& log);
