@@ -3,7 +3,9 @@ name: Build
 # Builds both configurations and runs the unit tests. The tests need no trace and no TTDReplay.dll,
 # which is not redistributable; tests/regression.py covers the rest on a machine that has both.
 on:
+  # Only main: a branch with a pull request would otherwise run everything twice
   push:
+    branches: [main]
     paths: &sources
       - "src/**"
       - "cli/**"
