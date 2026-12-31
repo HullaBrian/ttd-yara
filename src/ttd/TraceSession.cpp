@@ -33,7 +33,7 @@ namespace ttdyara::ttd {
 
         void ensureIndex(TTD::Replay::IReplayEngine* engine, bool rebuildUnloadableIndex, Log const& log) {
             if (engine->GetIndexStatus() == TTD::Replay::IndexStatus::IndexFileLoaded) {
-                log.info("Trace index already built");
+                log.debug("Trace index already built");
                 return;
             }
 
@@ -49,7 +49,7 @@ namespace ttdyara::ttd {
             TTD::Replay::IndexStatus const status = engine->BuildIndex(onIndexBuildProgress, &progress, flags);
 
             if (status == TTD::Replay::IndexStatus::IndexFileLoaded) {
-                log.info("Trace index built");
+                log.debug("Trace index built");
                 return;
             }
 
@@ -66,7 +66,7 @@ namespace ttdyara::ttd {
     }
 
     TraceSession::TraceSession(std::wstring const& traceFilePath, bool rebuildUnloadableIndex, Log const& log) {
-        log.info("Initializing TTD trace...");
+        log.debug("Initializing TTD trace...");
 
         auto [engine, hr] = TTD::Replay::MakeReplayEngine();
         if (hr != S_OK || !engine) {
@@ -100,7 +100,7 @@ namespace ttdyara::ttd {
             return;
         }
 
-        log.info("Trace architecture: {}", archName(this->m_architecture));
+        log.debug("Trace architecture: {}", archName(this->m_architecture));
     }
 
     TTD::Replay::UniqueCursor TraceSession::newCursor() {

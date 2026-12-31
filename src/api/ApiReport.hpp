@@ -17,6 +17,12 @@ struct TtdYaraReport {
         // Rendered once per rule, because the C struct exposes the position as text and there is
         // nowhere else to keep the storage alive
         std::vector<std::string> firstSeenText;
+        std::string allocatedText;
+        std::string freedText;
+    };
+    struct Process {
+        ttdyara::discovery::ProcessActivity activity;
+        std::string firstText;
     };
 
     void add(ttdyara::report::RegionReport const& regionReport);
@@ -26,7 +32,11 @@ struct TtdYaraReport {
     // a finished report is documented as readable from any thread, and this is its one lazy member.
     std::string const& json() const;
 
+    void setOtherProcesses(std::vector<ttdyara::discovery::ProcessActivity> const& activities);
+
     std::deque<Region> regions;
+    // Filled in once the scan returns, like the timings
+    std::vector<Process> otherProcesses;
     // Filled in once the scan returns, so it covers stages that finished after the last region
     ttdyara::report::PhaseTimings timings;
     private:

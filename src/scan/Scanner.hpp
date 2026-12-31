@@ -2,6 +2,7 @@
 #define TTDYARA_SCAN_SCANNER_HPP
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -18,13 +19,29 @@ namespace ttdyara::scan {
         std::vector<StringMatch> strings;
     };
 
+    struct ScanResult {
+        std::vector<RuleMatch> matches;
+        int error = 0;  // the backend's own code; matches is empty when it is set
+    };
+
+    // One thread's scanning state. Reusing it between scans saves rebuilding the backend's
+    // working buffers each time.
+    class ScanSession {
+        public:
+            virtual ~ScanSession() = default;
+
+            // Scans one reconstructed snapshot and returns every rule that matched
+            virtual ScanResult scan(uint8_t const* data, size_t size) = 0;
+    };
+
     // A scanning backend. YaraEngine is the only one today; the interface leaves room for others.
     class Scanner {
         public:
             virtual ~Scanner() = default;
 
-            // Scans one reconstructed snapshot and returns every rule that matched
-            virtual std::vector<RuleMatch> scan(uint8_t const* data, size_t size) = 0;
+            // Safe to call from any thread. Sessions are independent of each other, but must not
+            // outlive the scanner.
+            virtual std::unique_ptr<ScanSession> newSession() = 0;
     };
 }
 

@@ -30,12 +30,13 @@ namespace ttdyara::analysis {
     static_assert(sizeof(WriteEvent) == 32, "WriteEvent is the dominant allocation in a large scan");
     static_assert(std::is_trivially_copyable_v<WriteEvent>);
 
-    // Every write to one region, in chronological order, so that "last write wins" holds when the
-    // log is replayed into a shadow buffer.
+    // Writes to one region, in the order they were appended. A parallel replay leaves one log per
+    // engine thread; merge() turns those into the region's writes in trace order, so that "last
+    // write wins" holds when the result is replayed into a shadow buffer.
     //
     // Chunked rather than a flat vector: a region with tens of millions of writes would otherwise
-    // realloc and move hundreds of megabytes at every power of two. Not a std::deque either — the
-    // MSVC block size is 16 bytes, which degenerates to one element per block for a 32-byte element.
+    // realloc and move hundreds of megabytes at every power of two. Chunks start small because a
+    // batch holds one log per region per engine thread, and most of those stay nearly empty.
     class WriteLog {
         public:
             // Copies length bytes of payload. offset is relative to the region base. Returns how
@@ -43,50 +44,50 @@ namespace ttdyara::analysis {
             // that had to grow a chunk, so a caller can track a batch total without re-summing.
             uint64_t append(TTD::Replay::Position const& position, uint32_t offset, uint8_t const* bytes, uint32_t length);
 
+            // Every event of 'parts' sorted by position, writes at one position keeping the order
+            // they were appended in. Consumes the parts.
+            static WriteLog merge(std::vector<WriteLog>&& parts);
+
             size_t size() const { return this->m_count; }
             bool empty() const { return this->m_count == 0; }
-
-            // What this log currently costs, events plus payload arena, for budgeting
-            uint64_t memoryBytes() const {
-                return static_cast<uint64_t>(this->m_chunks.size()) * EventsPerChunk * sizeof(WriteEvent)
-                    + static_cast<uint64_t>(this->m_arena.size()) * ArenaChunkBytes;
-            }
 
             uint8_t const* bytes(WriteEvent const& writeEvent) const {
                 if (writeEvent.length <= InlineCapacity) return writeEvent.payload.inlineBytes;
 
                 uint64_t const arenaOffset = writeEvent.payload.arenaOffset;
 
-                return this->m_arena[static_cast<size_t>(arenaOffset / ArenaChunkBytes)].get()
-                    + static_cast<size_t>(arenaOffset % ArenaChunkBytes);
+                return this->m_arena[static_cast<size_t>(arenaOffset >> 32)].bytes.get() + static_cast<uint32_t>(arenaOffset);
             }
 
             // Iterated chunk at a time so the caller's per-write loop stays a flat array walk
-            size_t chunkCount() const { return this->m_chunks.size(); }
+            size_t chunkCount() const { return this->m_merged ? this->m_order.size() : this->m_chunks.size(); }
             std::span<WriteEvent const> chunk(size_t index) const {
-                size_t const count = (index + 1 == this->m_chunks.size()) ? this->m_inLastChunk : EventsPerChunk;
-
-                return std::span<WriteEvent const>(this->m_chunks[index].get(), count);
+                return this->m_merged ? this->m_order[index] : std::span<WriteEvent const>(this->m_chunks[index].events);
             }
 
-            // Where the last recorded write happened. Only valid when the log is not empty.
-            TTD::Replay::Position const& lastPosition() const { return this->m_lastPosition; }
+            // Where the last event happened. Only valid when the log is not empty.
+            TTD::Replay::Position const& lastPosition() const { return this->chunk(this->chunkCount() - 1).back().position; }
         private:
-            // 32K events is 1 MiB per chunk, which keeps the chunk vector short even for a region
-            // with tens of millions of writes
-            static constexpr size_t EventsPerChunk = 32 * 1024;
-            static constexpr size_t ArenaChunkBytes = 1 << 20;
+            struct EventChunk {
+                std::vector<WriteEvent> events;  // never grown past its reserve
+            };
+            struct ArenaChunk {
+                std::unique_ptr<uint8_t[]> bytes;
+                uint32_t capacity = 0;
+                uint32_t used = 0;
+            };
 
-            std::vector<std::unique_ptr<WriteEvent[]>> m_chunks;
-            size_t m_inLastChunk = EventsPerChunk;  // forces the first append to allocate
+            std::vector<EventChunk> m_chunks;
             size_t m_count = 0;
 
-            // Bump-allocated storage for payloads too wide to sit inside an event. A payload is
-            // never split across chunks, so the tail of a chunk may go unused.
-            std::vector<std::unique_ptr<uint8_t[]>> m_arena;
-            size_t m_arenaUsed = ArenaChunkBytes;
+            // A merged log reads its chunks through these, which put them in trace order without
+            // moving the events
+            std::vector<std::span<WriteEvent const>> m_order;
+            bool m_merged = false;
 
-            TTD::Replay::Position m_lastPosition = TTD::Replay::Position::Invalid;
+            // Bump-allocated storage for payloads too wide to sit inside an event, addressed as
+            // (chunk index << 32 | offset). A payload is never split across chunks.
+            std::vector<ArenaChunk> m_arena;
     };
 }
 

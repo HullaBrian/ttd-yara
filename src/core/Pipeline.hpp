@@ -1,17 +1,19 @@
 #ifndef TTDYARA_CORE_PIPELINE_HPP
 #define TTDYARA_CORE_PIPELINE_HPP
 
-#include "../analysis/WriteLog.hpp"
 #include "../discovery/DiscoveryPass.hpp"
 #include "../discovery/Region.hpp"
 #include "../report/AnalysisReport.hpp"
 #include "../report/Reporter.hpp"
 #include "../scan/Scanner.hpp"
 #include "../ttd/TraceSession.hpp"
+#include "../ttd/WriteCollector.hpp"
 #include "Cancel.hpp"
 #include "Log.hpp"
+#include "RegionAnalyzer.hpp"
 #include "ScanOptions.hpp"
 
+#include <cstddef>
 #include <span>
 
 namespace ttdyara {
@@ -33,16 +35,17 @@ namespace ttdyara {
             // Returns what was analyzed. A cancelled run returns the regions finished so far.
             report::AnalysisReport run();
         private:
-            // Collects one batch of regions in a single replay, then reconstructs and reports each
-            // one. Returns false when cancellation cut the batch short.
+            // Collects one batch of regions in a single replay, then has them analyzed in parallel
+            // and reports each one, in address order. Returns false when cancellation cut the
+            // batch short.
             bool analyzeBatch(
+                RegionAnalyzer& analyzer,
+                ttd::WriteCollector& writeCollector,
                 std::span<discovery::Region const> batch,
+                size_t first,  // the batch's place among all the regions
                 uint64_t budget,
                 report::AnalysisReport& analysisReport
             );
-
-            // Scans the snapshots one already-collected write log schedules
-            report::RegionReport analyzeRegion(discovery::Region const& region, analysis::WriteLog const& writeLog);
 
             // Points at the running report's timings for the duration of run(), so the per-region
             // helpers can add to them without threading an extra parameter through

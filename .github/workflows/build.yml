@@ -1,0 +1,49 @@
+name: Build
+
+# Builds both configurations and runs the unit tests. The tests need no trace and no TTDReplay.dll,
+# which is not redistributable; tests/regression.py covers the rest on a machine that has both.
+on:
+  # Only main: a branch with a pull request would otherwise run everything twice
+  push:
+    branches: [main]
+    paths: &sources
+      - "src/**"
+      - "cli/**"
+      - "include/**"
+      - "examples/**"
+      - "tests/**"
+      - "ttd-yara.slnx"
+      - ".github/workflows/build.yml"
+  pull_request:
+    paths: *sources
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Set up NuGet
+        uses: NuGet/setup-nuget@v4
+
+      - name: Restore packages
+        run: nuget install src\packages.config -OutputDirectory packages
+
+      - name: Build
+        run: msbuild ttd-yara.slnx -p:Configuration=${{ matrix.configuration }} -p:Platform=x64 -m -v:m
+
+      - name: Run the unit tests
+        run: build\x64\${{ matrix.configuration }}\ttdyara-tests.exe

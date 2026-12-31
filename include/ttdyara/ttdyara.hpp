@@ -69,9 +69,26 @@ namespace ttdyara {
         uint32_t stride = 1;
         bool executable = false;
         std::string dumpFile;  // empty when nothing was written
+        std::string allocatedText;  // "sequence:steps"
+        std::string freedText;      // empty when it was never freed
         std::vector<RuleHit> rules;
 
         bool matched() const { return !this->rules.empty(); }
+    };
+
+    // Memory operations on another process, through one handle. See TtdYaraProcessInfo.
+    struct Process {
+        uint64_t handle = 0;
+        uint64_t bytesWritten = 0;
+        uint32_t allocations = 0;
+        uint32_t mappings = 0;
+        uint32_t protections = 0;
+        uint32_t writes = 0;
+        uint32_t releases = 0;
+        uint32_t executable = 0;
+        std::string firstText;
+
+        uint32_t calls() const { return allocations + mappings + protections + writes + releases; }
     };
 
     // Non-owning view of a report. Handed to the per-region callback while a scan is still running
@@ -101,6 +118,12 @@ namespace ttdyara {
                 region.executable = (regionInfo.executable != 0);
                 if (regionInfo.dumpFile != nullptr) region.dumpFile = regionInfo.dumpFile;
 
+                TtdYaraRegionLifetime lifetime{};
+                if (::TtdYaraReportGetRegionLifetime(this->m_handle, static_cast<uint32_t>(regionIndex), &lifetime) == TTDYARA_OK) {
+                    region.allocatedText = lifetime.allocatedText;
+                    if (lifetime.freedText != nullptr) region.freedText = lifetime.freedText;
+                }
+
                 region.rules.reserve(regionInfo.ruleCount);
                 for (uint32_t ruleIndex = 0; ruleIndex < regionInfo.ruleCount; ++ruleIndex) {
                     region.rules.push_back(this->rule(static_cast<uint32_t>(regionIndex), ruleIndex));
@@ -119,6 +142,25 @@ namespace ttdyara {
                 }
 
                 return regions;
+            }
+
+            // Handles to other processes, in order of first use. Empty until the scan has returned.
+            std::vector<Process> otherProcesses() const {
+                std::vector<Process> processes;
+                uint32_t const count = ::TtdYaraReportProcessCount(this->m_handle);
+                processes.reserve(count);
+
+                for (uint32_t index = 0; index < count; ++index) {
+                    TtdYaraProcessInfo info{};
+                    if (::TtdYaraReportGetProcess(this->m_handle, index, &info) != TTDYARA_OK) continue;
+
+                    processes.push_back({
+                        info.handle, info.bytesWritten, info.allocations, info.mappings, info.protections,
+                        info.writes, info.releases, info.executable, info.firstText
+                    });
+                }
+
+                return processes;
             }
 
             std::string toJson() const {
@@ -228,8 +270,7 @@ namespace ttdyara {
         unsigned maxRegionsPerPass = 0;
         // Ceiling on the write logs one batched pass holds at once. 0 = the library default (1 GiB).
         uint64_t writeLogBudgetBytes = 0;
-        // How the watched allocation syscalls are found. The default walks every call and return;
-        // TTDYARA_DISCOVERY_EXECUTE_SWEEP seeks between the watched addresses instead.
+        // Retained for ABI compatibility. Both values use KernelCall gap-event discovery.
         uint32_t discoveryStrategy = TTDYARA_DISCOVERY_CALL_RETURN;
 
         TtdYaraLogLevel logLevel = TTDYARA_LOG_INFO;

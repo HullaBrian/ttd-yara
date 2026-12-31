@@ -1,125 +1,133 @@
 #include "WriteCollector.hpp"
 
+#include "../core/Errors.hpp"
+#include "ParallelReplay.hpp"
+
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <span>
 
 namespace ttdyara::ttd {
     namespace {
-        // Watchpoint hits are frequent enough that polling cancellation on every one of them shows
-        // up in a profile, so it is done on a countdown instead
-        constexpr uint32_t CancelPollInterval = 0x4000;
-
         // A watchpoint hit reports one instruction's store, so the widest real hit is a vector
         // register. The scratch buffer starts here and only ever grows, which keeps the callback
         // allocation-free in the steady state without capping how wide a write may be.
         constexpr size_t InitialScratchBytes = 512;
+
+        // What one engine thread keeps
+        struct Shard {
+            std::vector<analysis::WriteLog> logs;  // one per region
+            std::vector<uint8_t> scratch;
+            size_t routeHint = 0;
+            uint32_t demotionsSeen = 0;
+        };
     }
 
     BatchWrites WriteCollector::collectBatchWrites(
         TraceSession& traceSession,
-        std::span<discovery::Region const> regions,
+        size_t first,
+        size_t count,
         uint64_t budgetBytes_
     ) {
+        std::span<discovery::Region const> const regions = this->m_router.regions().subspan(first, count);
+
         BatchWrites collected;
-        collected.logs.resize(regions.size());
+        collected.parts.resize(regions.size());
         collected.demoted.assign(regions.size(), false);
 
         if (regions.empty()) return collected;
 
-        // Flat parallel arrays rather than the Region structs: the callback fires once per write in
-        // the whole batch, and a binary search over packed uint64_t is the cheapest way to find
-        // which region a hit belongs to.
-        std::vector<uint64_t> bases;
-        std::vector<uint64_t> ends;
-        bases.reserve(regions.size());
-        ends.reserve(regions.size());
-        for (discovery::Region const& region : regions) {
-            bases.push_back(region.base);
-            ends.push_back(region.end());
-        }
-
-        uint32_t writesUntilCancelCheck = CancelPollInterval;
-        // Tracked incrementally: append reports only what it newly committed, so this stays a
-        // running add rather than a re-sum over every log on the hot path
-        uint64_t batchBytes = 0;
         uint64_t const budgetBytes = (budgetBytes_ != 0) ? budgetBytes_ : UINT64_MAX;
-        // Writes cluster inside one region, so the previous hit's region is nearly always the right
-        // answer and the search is skipped entirely
-        size_t lastIndex = 0;
-        std::vector<uint8_t> scratch(InitialScratchBytes);
+        std::atomic<uint64_t> batchBytes{ 0 };
+        auto const regionBytes = std::make_unique<std::atomic<uint64_t>[]>(regions.size());
+        auto const demoted = std::make_unique<std::atomic<bool>[]>(regions.size());
+        std::atomic<uint32_t> demotions{ 0 };
+        std::mutex demotionMutex;
+        std::atomic<bool> failed{ false };
+        PerThread<Shard> shards;
+
+        // The biggest contributor is the one to drop: it is both the most memory reclaimed and the
+        // region that would most benefit from a pass to itself
+        auto demoteLargest = [&] {
+            std::lock_guard<std::mutex> const guard(demotionMutex);
+            if (batchBytes.load() <= budgetBytes) return;  // another thread got here first
+
+            size_t victim = 0;
+            uint64_t worst = 0;
+            for (size_t candidate = 0; candidate < regions.size(); ++candidate) {
+                if (demoted[candidate]) continue;
+
+                uint64_t const bytes = regionBytes[candidate].load();
+                if (bytes < worst) continue;
+
+                worst = bytes;
+                victim = candidate;
+            }
+
+            demoted[victim] = true;
+            batchBytes -= regionBytes[victim].exchange(0);
+            ++demotions;
+        };
 
         // The callback only gets an IThreadView, whose queries are always ThreadLocal, which is
         // exactly right: the writing thread has the bytes it just wrote, where a later query on a
         // cursor would see zeros.
-        auto onWrite = [&](TTD::Replay::ICursorView::MemoryWatchpointResult const& watchpoint, TTD::Replay::IThreadView const* thread) -> bool {
-            if (--writesUntilCancelCheck == 0) {
-                writesUntilCancelCheck = CancelPollInterval;
-                if (this->m_cancel.cancelled()) return true;  // stop the replay
-            }
-
-            uint64_t const writeLow = static_cast<uint64_t>(watchpoint.Address);
-            uint64_t const writeHigh = writeLow + watchpoint.Size;
-
-            size_t index = lastIndex;
-            if (writeLow < bases[index] || writeLow >= ends[index]) {
-                // First region whose base is above this write, stepped back one to the region that
-                // could contain it
-                index = static_cast<size_t>(std::upper_bound(bases.begin(), bases.end(), writeLow) - bases.begin());
-                if (index == 0) {
-                    // Below every region, but a wide store can still reach up into the first one
-                    if (writeHigh <= bases[0]) return false;
-                } else {
-                    --index;
+        auto onWrite = [&](TTD::Replay::ICursorView::MemoryWatchpointResult const& watchpoint, TTD::Replay::IThreadView const* thread) noexcept -> bool {
+            try {
+                Shard& shard = shards.local();
+                if (shard.logs.empty()) {
+                    shard.logs.resize(regions.size());
+                    shard.scratch.resize(InitialScratchBytes);
                 }
-                lastIndex = index;
-            }
 
-            // Regions do not overlap but they can abut, so one store can straddle two of them
-            for (; index < bases.size() && bases[index] < writeHigh; ++index) {
-                uint64_t const low = (std::max)(writeLow, bases[index]);
-                uint64_t const high = (std::min)(writeHigh, ends[index]);
-                if (low >= high) continue;
-
-                if (collected.demoted[index]) continue;  // already dropped; nothing more is kept
-
-                analysis::WriteLog& writeLog = collected.logs[index];
-
-                size_t const want = static_cast<size_t>(high - low);
-                if (want > scratch.size()) scratch.resize(want);
-
-                TTD::Replay::MemoryBuffer buffer = thread->QueryMemoryBuffer(
-                    TTD::GuestAddress{ low },
-                    TTD::BufferView{ scratch.data(), want }
-                );
-                if (buffer.Memory.Size == 0) continue;  // nothing recorded here; nothing to reconstruct with
-
-                batchBytes += writeLog.append(
-                    thread->GetPosition(),
-                    static_cast<uint32_t>(low - bases[index]),
-                    scratch.data(),
-                    static_cast<uint32_t>(buffer.Memory.Size)
-                );
-
-                // The budget covers the batch as a whole, so one big region does not get squeezed
-                // just because it shares a pass with 60 small ones. When the batch as a whole is
-                // over, the biggest contributor is the one to drop: it is both the most memory
-                // reclaimed and the region that would most benefit from a pass to itself.
-                if (batchBytes > budgetBytes) {
-                    size_t victim = 0;
-                    uint64_t worst = 0;
-                    for (size_t candidate = 0; candidate < collected.logs.size(); ++candidate) {
-                        if (collected.demoted[candidate]) continue;
-
-                        uint64_t const bytes = collected.logs[candidate].memoryBytes();
-                        if (bytes < worst) continue;
-
-                        worst = bytes;
-                        victim = candidate;
+                // Only the owning thread may touch its logs, so each frees its own share of a
+                // region that was dropped
+                uint32_t const demotionsNow = demotions.load(std::memory_order_acquire);
+                if (shard.demotionsSeen != demotionsNow) {
+                    shard.demotionsSeen = demotionsNow;
+                    for (size_t i = 0; i < regions.size(); ++i) {
+                        if (demoted[i]) shard.logs[i] = analysis::WriteLog();
                     }
-
-                    collected.demoted[victim] = true;
-                    collected.logs[victim] = analysis::WriteLog();
-                    batchBytes -= (std::min)(batchBytes, worst);
                 }
+
+                uint64_t const writeLow = static_cast<uint64_t>(watchpoint.Address);
+                TTD::Replay::Position const position = thread->GetPosition();
+
+                // Usually one piece. A store can straddle two regions, and one that held these
+                // addresses at another time may belong to a different batch.
+                this->m_router.route(writeLow, writeLow + watchpoint.Size, position, shard.routeHint, [&](size_t owner, uint64_t low, uint64_t high) {
+                    if (owner < first || owner >= first + regions.size()) return;
+
+                    size_t const index = owner - first;
+                    if (demoted[index].load(std::memory_order_relaxed)) return;
+
+                    size_t const want = static_cast<size_t>(high - low);
+                    if (want > shard.scratch.size()) shard.scratch.resize(want);
+
+                    TTD::Replay::MemoryBuffer const buffer = thread->QueryMemoryBuffer(
+                        TTD::GuestAddress{ low },
+                        TTD::BufferView{ shard.scratch.data(), want }
+                    );
+                    if (buffer.Memory.Size == 0) return;  // nothing recorded here to reconstruct with
+
+                    uint64_t const committed = shard.logs[index].append(
+                        position,
+                        static_cast<uint32_t>(low - regions[index].base),
+                        shard.scratch.data(),
+                        static_cast<uint32_t>(buffer.Memory.Size)
+                    );
+                    if (committed == 0) return;
+
+                    // The batch total first, so a demotion can never subtract bytes it lacks
+                    uint64_t const total = batchBytes.fetch_add(committed) + committed;
+                    regionBytes[index] += committed;
+                    if (total > budgetBytes) demoteLargest();
+                });
+            } catch (...) {
+                failed = true;  // out of memory; reported once the replay has unwound
+                return true;
             }
 
             return false;  // observe only: never stop the replay
@@ -127,32 +135,42 @@ namespace ttdyara::ttd {
 
         TTD::Replay::UniqueCursor cursor = traceSession.newCursor();
 
-        // One watchpoint per region, all sharing the one callback above. This is what turns a
-        // replay per region into a replay per batch.
-        for (discovery::Region const& region : regions) {
+        // One watchpoint per stretch of addresses, all sharing the one callback above. This is what
+        // turns a replay per region into a replay per batch. Regions that shared addresses share a
+        // watchpoint, or each write there would be reported once for every one of them.
+        for (size_t i = 0; i < regions.size();) {
+            uint64_t const low = regions[i].base;
+            uint64_t high = regions[i].end();
+            for (++i; i < regions.size() && regions[i].base < high; ++i) high = (std::max)(high, regions[i].end());
+
             cursor->AddMemoryWatchpoint(TTD::Replay::MemoryWatchpointData{
-                .Address = TTD::GuestAddress{ region.base },
-                .Size = region.size,
+                .Address = TTD::GuestAddress{ low },
+                .Size = high - low,
                 .AccessMask = TTD::Replay::DataAccessMask::Write,  // Write yields the new (post-write) value
             });
         }
 
         cursor->SetMemoryWatchpointCallback(onWrite);
         cursor->SetEventMask(TTD::Replay::EventMask::MemoryWatchpoint);
-        // Sequential replay keeps the callbacks single threaded and in chronological order
-        cursor->SetReplayFlags(TTD::Replay::ReplayFlags::ReplaySegmentsSequentially);
-        cursor->SetPosition(TTD::Replay::Position::Min);
-        cursor->ReplayForward();
+
+        bool const completed = replayWholeTrace(cursor.get(), this->m_cancel);
+        if (failed) throw TraceError("Ran out of memory while collecting writes; lower the batch budget or the regions per batch");
+        if (!completed) return collected;
+
+        for (size_t i = 0; i < regions.size(); ++i) collected.demoted[i] = demoted[i];
+        shards.each([&](Shard& shard) {
+            for (size_t i = 0; i < shard.logs.size(); ++i) {
+                if (!collected.demoted[i] && !shard.logs[i].empty()) collected.parts[i].push_back(std::move(shard.logs[i]));
+            }
+        });
 
         return collected;
     }
 
-    analysis::WriteLog WriteCollector::collectRegionWrites(TraceSession& traceSession, discovery::Region const& region) {
-        if (region.size == 0) return analysis::WriteLog();
-
+    std::vector<analysis::WriteLog> WriteCollector::collectRegionWrites(TraceSession& traceSession, size_t index) {
         // No budget: a solo pass is what a demoted region falls back to, and it has the run to itself
-        BatchWrites collected = this->collectBatchWrites(traceSession, std::span(&region, 1), 0);
+        BatchWrites collected = this->collectBatchWrites(traceSession, index, 1, 0);
 
-        return std::move(collected.logs.front());
+        return std::move(collected.parts.front());
     }
 }

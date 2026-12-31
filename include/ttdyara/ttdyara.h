@@ -39,7 +39,7 @@
 #define TTDYARA_CALL __cdecl
 
 #define TTDYARA_VERSION_MAJOR 1
-#define TTDYARA_VERSION_MINOR 0
+#define TTDYARA_VERSION_MINOR 1
 #define TTDYARA_VERSION_PATCH 0
 
 #ifdef __cplusplus
@@ -174,10 +174,8 @@ typedef struct TtdYaraScanOptions {
     uint64_t writeLogBudgetBytes;
 
     /*
-     * How the watched allocation syscalls are found. 0 (the default) inspects every call and return
-     * in one replay. 1 instead seeks between executions of the watched addresses, in two filtered
-     * replays: measured slower on a 72 MB trace, but it scales with the trace rather than with the
-     * instruction count, and it is an independent implementation to check a region set against.
+     * Retained for ABI compatibility. Both defined values use KernelCall gap-event discovery,
+     * which covers ordinary ntdll calls and direct syscalls.
      */
     uint32_t discoveryStrategy;
 } TtdYaraScanOptions;
@@ -225,6 +223,36 @@ typedef struct TtdYaraStringInfo {
 } TtdYaraStringInfo;
 
 /*
+ * When a region existed, as TTD positions. Regions can share a base address: memory that was freed
+ * and allocated again is reported once per allocation. Since 1.1.
+ */
+typedef struct TtdYaraRegionLifetime {
+    uint64_t allocatedSequence;
+    uint64_t allocatedSteps;
+    uint64_t freedSequence;     /* both 0 when it was never freed */
+    uint64_t freedSteps;
+    char const* allocatedText;  /* "sequence:steps", the form WinDbg's !tt takes */
+    char const* freedText;      /* NULL when it was never freed */
+} TtdYaraRegionLifetime;
+
+/*
+ * What the program did to another process's memory through one handle value. Only successful calls
+ * count. The bytes written there are not in the trace, so they cannot be scanned. A value reused
+ * after the handle was closed is counted together. Since 1.1.
+ */
+typedef struct TtdYaraProcessInfo {
+    uint64_t handle;
+    uint64_t bytesWritten;  /* as requested by the writes */
+    uint32_t allocations;
+    uint32_t mappings;
+    uint32_t protections;
+    uint32_t writes;
+    uint32_t releases;      /* frees and unmaps */
+    uint32_t executable;    /* allocations, mappings and protections asking for executable memory */
+    char const* firstText;  /* position of the first call, as "sequence:steps" */
+} TtdYaraProcessInfo;
+
+/*
  * Where a run spent its time, in wall-clock milliseconds. Unlike the three structs above this one
  * carries its own structSize, so it can grow later: set it before calling
  * TtdYaraReportGetTimings(), which fills only as much as both sides understand.
@@ -238,8 +266,8 @@ typedef struct TtdYaraTimings {
     uint64_t traceOpenMs;      /* engine init, plus an index build when one was needed */
     uint64_t discoveryMs;      /* the replay that finds regions, plus deferred out-params */
     uint64_t collectionMs;     /* replays that collect writes */
-    uint64_t reconstructionMs; /* host-side shadow replay and scan scheduling, YARA included */
-    uint64_t yaraMs;           /* the YARA share of reconstructionMs */
+    uint64_t reconstructionMs; /* waiting for regions to be rebuilt and scanned */
+    uint64_t yaraMs;           /* inside YARA, summed over threads: can exceed reconstructionMs */
     uint64_t totalMs;
 } TtdYaraTimings;
 
@@ -298,6 +326,19 @@ TTDYARA_API TtdYaraStatus TTDYARA_CALL TtdYaraReportGetString(
     uint32_t ruleIndex,
     uint32_t stringIndex,
     TtdYaraStringInfo* outString);
+
+/* Same contract as the three above. Since 1.1. */
+TTDYARA_API TtdYaraStatus TTDYARA_CALL TtdYaraReportGetRegionLifetime(
+    TtdYaraReport const* report,
+    uint32_t regionIndex,
+    TtdYaraRegionLifetime* outLifetime);
+
+/* Handles to other processes, in order of first use. Empty until the scan has returned. Since 1.1. */
+TTDYARA_API uint32_t TTDYARA_CALL TtdYaraReportProcessCount(TtdYaraReport const* report);
+TTDYARA_API TtdYaraStatus TTDYARA_CALL TtdYaraReportGetProcess(
+    TtdYaraReport const* report,
+    uint32_t processIndex,
+    TtdYaraProcessInfo* outProcess);
 
 /*
  * Where the run spent its time. Set outTimings->structSize first. Returns

@@ -1,9 +1,18 @@
 #include "ShadowReconstructor.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace ttdyara::analysis {
+    namespace {
+        // How many of a word's eight bytes are not zero
+        int64_t nonZeroBytes(uint64_t word) {
+            constexpr uint64_t Low7 = 0x7f7f7f7f7f7f7f7full;
+            return std::popcount((((word & Low7) + Low7) | word) & ~Low7);
+        }
+    }
+
     ShadowReconstructor::ShadowReconstructor(uint64_t regionBase, uint64_t regionSize)
         : m_base(regionBase)
         , m_shadow(static_cast<size_t>(regionSize), 0)
@@ -30,10 +39,22 @@ namespace ttdyara::analysis {
         uint8_t* destination = this->m_shadow.data() + clipped.offset;
         size_t const length = static_cast<size_t>(clipped.length);
 
-        // Count in bulk rather than per byte: both counts vectorize, and the copy below becomes a
-        // plain memcpy instead of a branch per byte on what is the hottest loop in the pipeline.
-        int64_t const zerosBefore = std::count(destination, destination + length, uint8_t{ 0 });
-        int64_t const zerosAfter = std::count(source, source + length, uint8_t{ 0 });
+        int64_t zerosBefore = 0;
+        int64_t zerosAfter = 0;
+        if (length <= sizeof(uint64_t)) {
+            // Nearly every write is one store of at most a register
+            uint64_t before = 0;
+            uint64_t after = 0;
+            std::memcpy(&before, destination, length);
+            std::memcpy(&after, source, length);
+            zerosBefore = -nonZeroBytes(before);  // the padding cancels out of the difference
+            zerosAfter = -nonZeroBytes(after);
+        } else {
+            // Count in bulk rather than per byte: both counts vectorize, and the copy below becomes
+            // a plain memcpy instead of a branch per byte
+            zerosBefore = std::count(destination, destination + length, uint8_t{ 0 });
+            zerosAfter = std::count(source, source + length, uint8_t{ 0 });
+        }
         int64_t const delta = zerosBefore - zerosAfter;  // bytes that just became non-zero, less those that became zero
 
         if (delta >= 0) this->m_nonZeroBytes += static_cast<uint64_t>(delta);

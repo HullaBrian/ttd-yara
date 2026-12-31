@@ -114,6 +114,8 @@ namespace ttdyara::report {
                 os << std::format("      \"base\": {},\n", hex(region.base));
                 os << std::format("      \"size\": {},\n", hex(region.size));
                 os << std::format("      \"classification\": \"{}\",\n", classificationName(region.classification));
+                os << std::format("      \"allocatedAt\": {},\n", quote(ttd::positionToString(region.allocatedAt)));
+                os << std::format("      \"freedAt\": {},\n", region.freed() ? quote(ttd::positionToString(region.freedAt)) : "null");
                 os << std::format("      \"writeCount\": {},\n", region.writeCount);
                 os << std::format("      \"scanCount\": {},\n", region.scanCount);
                 os << std::format("      \"stride\": {},\n", region.stride);
@@ -122,6 +124,27 @@ namespace ttdyara::report {
 
                 writeRules(os, region);
 
+                os << "    }";
+            }
+
+            os << (first ? "],\n" : "\n  ],\n");
+            os << "  \"otherProcesses\": [";
+
+            first = true;
+            for (discovery::ProcessActivity const& activity : report.otherProcesses) {
+                os << (first ? "\n" : ",\n");
+                first = false;
+
+                os << "    {\n";
+                os << std::format("      \"handle\": {},\n", hex(activity.handle));
+                os << std::format("      \"firstAt\": {},\n", quote(ttd::positionToString(activity.firstAt)));
+                os << std::format("      \"allocations\": {},\n", activity.allocations);
+                os << std::format("      \"mappings\": {},\n", activity.mappings);
+                os << std::format("      \"protections\": {},\n", activity.protections);
+                os << std::format("      \"writes\": {},\n", activity.writes);
+                os << std::format("      \"releases\": {},\n", activity.releases);
+                os << std::format("      \"executable\": {},\n", activity.executable);
+                os << std::format("      \"bytesWritten\": {}\n", activity.bytesWritten);
                 os << "    }";
             }
 

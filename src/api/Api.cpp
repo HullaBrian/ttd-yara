@@ -322,6 +322,7 @@ TtdYaraStatus TTDYARA_CALL TtdYaraScan(TtdYaraScanOptions const* options, TtdYar
         // only complete on the returned report, so the timings are taken from there
         report::AnalysisReport const analysisReport = runScan(toScanOptions(scanOptions), reporter, log, cancel);
         report->timings = analysisReport.timings;
+        report->setOtherProcesses(analysisReport.otherProcesses);
 
         *outReport = report.release();
 
@@ -421,6 +422,55 @@ TtdYaraStatus TTDYARA_CALL TtdYaraReportGetString(
     outString->offset = string.offset;
     outString->address = report->regions[regionIndex].report.base + string.offset;
     outString->length = static_cast<uint32_t>(string.length);
+
+    return TTDYARA_OK;
+}
+
+TtdYaraStatus TTDYARA_CALL TtdYaraReportGetRegionLifetime(TtdYaraReport const* report, uint32_t regionIndex, TtdYaraRegionLifetime* outLifetime) {
+    t_lastError.clear();
+
+    if (outLifetime == nullptr) return fail(TTDYARA_ERROR_INVALID_ARGUMENT, "The lifetime pointer was null");
+
+    TtdYaraReport::Region const* region = findRegion(report, regionIndex);
+    if (region == nullptr) return fail(TTDYARA_ERROR_INVALID_ARGUMENT, "Region index out of range");
+
+    *outLifetime = TtdYaraRegionLifetime{};
+    outLifetime->allocatedSequence = static_cast<uint64_t>(region->report.allocatedAt.Sequence);
+    outLifetime->allocatedSteps = static_cast<uint64_t>(region->report.allocatedAt.Steps);
+    outLifetime->allocatedText = region->allocatedText.c_str();
+    if (region->report.freed()) {
+        outLifetime->freedSequence = static_cast<uint64_t>(region->report.freedAt.Sequence);
+        outLifetime->freedSteps = static_cast<uint64_t>(region->report.freedAt.Steps);
+        outLifetime->freedText = region->freedText.c_str();
+    }
+
+    return TTDYARA_OK;
+}
+
+uint32_t TTDYARA_CALL TtdYaraReportProcessCount(TtdYaraReport const* report) {
+    return (report != nullptr) ? static_cast<uint32_t>(report->otherProcesses.size()) : 0;
+}
+
+TtdYaraStatus TTDYARA_CALL TtdYaraReportGetProcess(TtdYaraReport const* report, uint32_t processIndex, TtdYaraProcessInfo* outProcess) {
+    t_lastError.clear();
+
+    if (outProcess == nullptr) return fail(TTDYARA_ERROR_INVALID_ARGUMENT, "The process pointer was null");
+    if (report == nullptr || processIndex >= report->otherProcesses.size()) {
+        return fail(TTDYARA_ERROR_INVALID_ARGUMENT, "Process index out of range");
+    }
+
+    TtdYaraReport::Process const& process = report->otherProcesses[processIndex];
+
+    *outProcess = TtdYaraProcessInfo{};
+    outProcess->handle = process.activity.handle;
+    outProcess->bytesWritten = process.activity.bytesWritten;
+    outProcess->allocations = process.activity.allocations;
+    outProcess->mappings = process.activity.mappings;
+    outProcess->protections = process.activity.protections;
+    outProcess->writes = process.activity.writes;
+    outProcess->releases = process.activity.releases;
+    outProcess->executable = process.activity.executable;
+    outProcess->firstText = process.firstText.c_str();
 
     return TTDYARA_OK;
 }

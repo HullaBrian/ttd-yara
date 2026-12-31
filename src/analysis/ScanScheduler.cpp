@@ -7,61 +7,47 @@ namespace ttdyara::analysis {
         // Writes between cancellation polls. A scan is expensive enough to be worth checking every
         // time; the write loop is not.
         constexpr uint64_t CancelPollInterval = 0x10000;
+
+        // The bits of one 64-byte word that [low, high) covers, 'first' and 'last' being the words
+        // its ends fall in
+        uint64_t wordMask(size_t word, size_t first, size_t last, uint64_t low, uint64_t high) {
+            uint64_t mask = ~0ull;
+            if (word == first) mask &= ~0ull << (low % 64);
+            if (word == last) mask &= ~0ull >> (63 - (high - 1) % 64);
+
+            return mask;
+        }
     }
 
-    void DirtyIntervals::add(uint64_t low, uint64_t high) {
+    void DirtyBytes::add(uint64_t low, uint64_t high) {
         if (low >= high) return;
 
-        auto it = this->m_intervals.lower_bound(low);
+        size_t const first = static_cast<size_t>(low / 64);
+        size_t const last = static_cast<size_t>((high - 1) / 64);
+        this->m_firstWord = (std::min)(this->m_firstWord, first);
+        this->m_lastWord = (std::max)(this->m_lastWord, last);
 
-        // The interval starting before 'low' may reach into (or up to) it
-        if (it != this->m_intervals.begin()) {
-            auto previous = std::prev(it);
-            if (previous->second >= low) it = previous;
-        }
-
-        // Nothing touches [low, high): it stands alone
-        if (it == this->m_intervals.end() || it->first > high) {
-            this->m_intervals.emplace(low, high);
-            return;
-        }
-
-        // Grow the lowest interval that touches this one and absorb the rest into it. Extending in
-        // place avoids a node free plus alloc on every sequential write, which is the common case.
-        auto merged = it;
-        high = (std::max)(high, merged->second);
-
-        for (++it; it != this->m_intervals.end() && it->first <= high; ) {
-            high = (std::max)(high, it->second);
-            it = this->m_intervals.erase(it);
-        }
-
-        merged->second = high;
-
-        // Starting below the interval we merged into means rekeying. Moving the node avoids an
-        // alloc, and ordering holds because anything below 'merged' ends before 'low'.
-        if (low < merged->first) {
-            auto node = this->m_intervals.extract(merged);
-            node.key() = low;
-            this->m_intervals.insert(std::move(node));
-        }
+        for (size_t word = first; word <= last; ++word) this->m_words[word] |= wordMask(word, first, last, low, high);
     }
 
-    bool DirtyIntervals::overlaps(uint64_t low, uint64_t high) const {
+    bool DirtyBytes::overlaps(uint64_t low, uint64_t high) const {
         if (low >= high) return false;
 
-        auto it = this->m_intervals.lower_bound(low);
-
-        // First interval starting at or after 'low'
-        if (it != this->m_intervals.end() && it->first < high) return true;
-
-        // Otherwise only the one starting before 'low' can reach into the range
-        if (it != this->m_intervals.begin()) {
-            auto previous = std::prev(it);
-            if (previous->second > low) return true;
+        size_t const first = static_cast<size_t>(low / 64);
+        size_t const last = static_cast<size_t>((high - 1) / 64);
+        for (size_t word = first; word <= last; ++word) {
+            if ((this->m_words[word] & wordMask(word, first, last, low, high)) != 0) return true;
         }
 
         return false;
+    }
+
+    void DirtyBytes::clear() {
+        if (this->m_firstWord == SIZE_MAX) return;
+
+        std::fill(this->m_words.begin() + this->m_firstWord, this->m_words.begin() + this->m_lastWord + 1, uint64_t{ 0 });
+        this->m_firstWord = SIZE_MAX;
+        this->m_lastWord = 0;
     }
 
     unsigned ScanScheduler::computeStride(size_t writeCount, bool executable, ScanConfig const& config) {
@@ -89,7 +75,7 @@ namespace ttdyara::analysis {
         if (writeLog.empty() || regionSize == 0) return stats;
 
         ShadowReconstructor shadow(regionBase, regionSize);
-        DirtyIntervals dirty;
+        DirtyBytes dirty(regionSize);
         uint64_t writesSinceScan = 0;
         uint64_t writesUntilCancelCheck = CancelPollInterval;
 
@@ -111,8 +97,8 @@ namespace ttdyara::analysis {
                 uint64_t const high = clipped.offset + clipped.length;
 
                 // Scan when this write is about to destroy non-zero bytes written since the last
-                // scan. The cheap stride compare leads: the other two predicates walk a tree and a
-                // byte range.
+                // scan. The cheap stride compare leads: the other two predicates touch
+                // memory.
                 if (writesSinceScan >= stats.stride && dirty.overlaps(low, high) && shadow.anyNonZero(low, clipped.length)) {
                     onScan(shadow.data(), shadow.size(), writeEvent.position);
                     ++stats.scanCount;

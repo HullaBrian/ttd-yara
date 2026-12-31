@@ -46,14 +46,14 @@ namespace cli {
 
         std::cout << "\nOUTPUT\n";
         std::cout << "\t--json-out <path>   Also write a machine-readable JSON report (rule names, addresses, TTD positions) to <path>. Use '-' for stdout, which moves the console output to stderr\n";
-        std::cout << "\t-v, --verbose       Include debug messages, such as index build progress\n";
+        std::cout << "\t-v, --verbose       Also show regions without matches, matched string offsets, per-region scan counts and debug messages\n";
         std::cout << "\t--timings           Print where the run spent its time, and how many whole-trace replays it performed\n";
 
         std::cout << "\nPERFORMANCE\n";
         std::cout << "\t--batch-regions N     Regions collected per trace replay. Higher means fewer replays, which is the dominant cost on a large trace, at the price of holding more write logs at once. Default: 256\n";
         std::cout << "\t--no-batch            One replay per region. Slow, and only useful for comparing against the batched result\n";
         std::cout << "\t--batch-budget-mb M   Ceiling on the write logs one batched pass holds. When a batch goes over, its largest region is re-collected on its own. Default: 1024\n";
-        std::cout << "\t--sweep-discovery     Find allocations by seeking between executions of the watched functions rather than by inspecting every call and return. Measured slower on a 72 MB trace, but its cost tracks trace size rather than instruction count, and it is a second implementation to check a region set against\n";
+        std::cout << "\t--sweep-discovery     Legacy compatibility option. Gap-event discovery is used either way\n";
 
         std::cout << "\nOTHER\n";
         std::cout << "\t--rebuild-index   Delete an existing .idx file that cannot be loaded and build a fresh one. Without an index, memory queries are slow and kernel-written out-params may be unrecoverable\n";
